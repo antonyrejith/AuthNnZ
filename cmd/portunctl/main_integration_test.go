@@ -39,7 +39,7 @@ func TestAuditCommands(t *testing.T) {
 		}
 		return out.String()
 	}
-	out := runOK(exitOK, "audit", "verify", "--db-url", url, "--actor", "ops", "--reason", "check")
+	out := runOK(exitOK, "audit", "verify", "--db-url", url, "--actor", "ops", "--reason", "check", "--ticket", "CHG-9")
 	if !strings.Contains(out, "chain platform: OK") {
 		t.Errorf("verify output: %s", out)
 	}
@@ -50,6 +50,13 @@ func TestAuditCommands(t *testing.T) {
 	})
 	if err != nil || channel != "cli" {
 		t.Errorf("channel of the verify record = %q, %v", channel, err)
+	}
+	var reason string
+	err = env.DB.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT event->'reason'->>'text' || '|' || (event->'reason'->>'ticket') FROM audit.events WHERE event_type = 'audit.verified' ORDER BY sequence LIMIT 1`).Scan(&reason)
+	})
+	if err != nil || reason != "check|CHG-9" {
+		t.Errorf("reason and ticket of the verify record = %q, %v", reason, err)
 	}
 	runOK(exitOK, "audit", "export", "--db-url", url, "--actor", "ops", "--out", file)
 	out = runOK(exitOK, "audit", "verify", "--file", file, "--json")

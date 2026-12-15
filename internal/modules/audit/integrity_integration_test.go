@@ -105,7 +105,7 @@ func TestIntegrityRecordsChannel(t *testing.T) {
 	if _, err := audit.VerifyDatabase(t.Context(), env.PlatformURL, "platform", op, audit.VerifyOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	ctx := scope.WithRequest(t.Context(), scope.Request{RequestID: "req_abc", Channel: "api", Operation: "verifyAuditChain", IP: "203.0.113.9"})
+	ctx := scope.WithRequest(t.Context(), scope.Request{RequestID: "req_abc", Channel: "api", Operation: "verifyAuditChain", IP: "203.0.113.9", ChangeReason: "quarterly", ChangeTicket: "CHG-5"})
 	if _, err := audit.VerifyDatabase(ctx, env.PlatformURL, "platform", op, audit.VerifyOptions{}); err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +137,12 @@ func TestIntegrityRecordsChannel(t *testing.T) {
 	}
 	if got[1][0] != "api" || got[1][1] != "req_abc" || !strings.Contains(got[1][2], `"operation": "verifyAuditChain"`) || strings.Contains(got[1][2], "203.0.113.9") {
 		t.Errorf("with a request scope: %v", got[1])
+	}
+	if !strings.Contains(got[1][2], `"text": "quarterly"`) || !strings.Contains(got[1][2], `"ticket": "CHG-5"`) {
+		t.Errorf("reason and ticket from the request scope: %v", got[1])
+	}
+	if strings.Contains(got[0][2], `"ticket"`) {
+		t.Errorf("a ticket without one: %v", got[0])
 	}
 	if got[2][0] != "api" {
 		t.Errorf("a scope without a channel: %v", got[2])

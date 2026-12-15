@@ -428,7 +428,6 @@ func auditFixtures() map[string]Fixture {
 			Status: 200, Sink: SinkStore,
 			// The access is recorded on the platform chain and on the tenant's.
 			Records: 2,
-			Defects: map[string]string{"ticket": "audit.verified records the Change-Reason but drops the Change-Ticket: integrityOperatorEvent (internal/modules/audit/integrity.go) builds the Reason from Operator.Reason only, and management.VerifyAuditChain passes only apimw.ChangeReason (plan 10 section 4 and ADR-0009: Change-Reason and Change-Ticket are recorded in the audit event)"},
 			Target:  func(*Case, Result) *audit.Target { return &audit.Target{Type: "audit_chain"} },
 			Scoped: func(tb testing.TB, own, _ *Case, res Result) {
 				tb.Helper()

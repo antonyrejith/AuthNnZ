@@ -10,7 +10,7 @@
 // The database URL may also come from PORTUN_AUDIT_DB_URL (preferred: it
 // keeps the password out of the process list); it must connect as
 // portun_platform. Database commands record the access in the audit trail
-// first (--actor, default $USER; --reason).
+// first (--actor, default $USER; --reason; --ticket, the change ticket).
 //
 // Exit status: 0 verified, 1 integrity failures found, 2 usage or runtime
 // error.
@@ -72,7 +72,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 }
 
 type common struct {
-	tenant, dbURL, actor, reason string
+	tenant, dbURL, actor, reason, ticket string
 }
 
 func (c *common) register(fs *flag.FlagSet) {
@@ -80,6 +80,7 @@ func (c *common) register(fs *flag.FlagSet) {
 	fs.StringVar(&c.dbURL, "db-url", "", "database URL as portun_platform (default $"+dbURLEnv+")")
 	fs.StringVar(&c.actor, "actor", os.Getenv("USER"), "operator ID recorded in the audit trail")
 	fs.StringVar(&c.reason, "reason", "", "reason recorded in the audit trail")
+	fs.StringVar(&c.ticket, "ticket", "", "change ticket recorded in the audit trail")
 }
 
 func (c *common) url() (secret.String, error) {
@@ -175,7 +176,7 @@ func verifySource(ctx context.Context, c *common, file string, opts audit.Verify
 	if err != nil {
 		return nil, err
 	}
-	return audit.VerifyDatabase(ctx, u, c.tenant, audit.Operator{ID: c.actor, Reason: c.reason}, opts) //nolint:wrapcheck // printed as is
+	return audit.VerifyDatabase(ctx, u, c.tenant, audit.Operator{ID: c.actor, Reason: c.reason, Ticket: c.ticket}, opts) //nolint:wrapcheck // printed as is
 }
 
 func printReport(w io.Writer, rep *audit.VerifyReport, asJSON bool) error {
@@ -228,7 +229,7 @@ func exportCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		defer func() { _ = f.Close() }()
 		w = f
 	}
-	return audit.ExportDatabase(ctx, u, c.tenant, audit.Operator{ID: c.actor, Reason: c.reason}, *from, *to, w) //nolint:wrapcheck // printed as is
+	return audit.ExportDatabase(ctx, u, c.tenant, audit.Operator{ID: c.actor, Reason: c.reason, Ticket: c.ticket}, *from, *to, w) //nolint:wrapcheck // printed as is
 }
 
 func keysCmd(ctx context.Context, args []string, stdout io.Writer) error {

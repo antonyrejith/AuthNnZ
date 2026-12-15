@@ -61,6 +61,9 @@ func ParseTSARoots(pemData []byte) (*x509.CertPool, error) {
 type Operator struct {
 	ID     string
 	Reason string
+	// Ticket is the change ticket of the CLI (portunctl --ticket). With a
+	// request scope the request's Change-Ticket is recorded instead.
+	Ticket string
 }
 
 // VerifyExport verifies an exported chain offline.
@@ -173,7 +176,12 @@ func integrityOperatorEvent(ctx context.Context, tenant ids.TenantID, eventType,
 		return nil, errs.Wrap(errs.CodeInternal, err, "new audit event ID")
 	}
 	channel, request := "cli", Request{Operation: "portunctl " + eventType}
+	reason := Reason{Text: op.Reason, Ticket: op.Ticket}
 	if req, ok := scope.RequestFrom(ctx); ok {
+		if reason.Text == "" {
+			reason.Text = req.ChangeReason
+		}
+		reason.Ticket = req.ChangeTicket
 		channel = req.Channel
 		if channel == "" {
 			channel = "api"
@@ -200,8 +208,8 @@ func integrityOperatorEvent(ctx context.Context, tenant ids.TenantID, eventType,
 		Request:  request,
 		Origin:   origin,
 	}
-	if op.Reason != "" {
-		ev.Reason = &Reason{Text: op.Reason}
+	if reason.Text != "" || reason.Ticket != "" {
+		ev.Reason = &reason
 	}
 	raw, err := json.Marshal(ev)
 	if err != nil {
