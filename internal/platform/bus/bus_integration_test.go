@@ -203,9 +203,22 @@ func TestStartEmbeddedRequiresStoreDir(t *testing.T) {
 // position survive: nothing acknowledged is redelivered, nothing
 // unacknowledged is lost.
 //
+// A message that was in flight when the server stopped is redelivered once
+// the server's acknowledgement wait for it expires, not at once: the server
+// may have persisted it as delivered but unacknowledged. The consumer
+// therefore uses a short AckWait, and the wait for redelivery is bounded by
+// a multiple of the worst-case redelivery time instead of the 30 s default.
+//
 // Covers: GOV-11
 func TestEmbeddedPersistence(t *testing.T) {
 	t.Parallel()
+	const (
+		ackWait = 2 * time.Second
+		backoff = time.Second
+		// Worst case: the AckWait expires, then one handler retry delay.
+		redeliveryDeadline = 3 * (ackWait + backoff)
+	)
+	spec := bus.ConsumerSpec{Stream: bus.StreamEvents, Durable: "persist", Concurrency: 1, AckWait: ackWait, Backoff: []time.Duration{backoff}}
 	dir := t.TempDir()
 	subject := eventSubject(t, "tenancy", "tenant_created")
 
@@ -224,7 +237,7 @@ func TestEmbeddedPersistence(t *testing.T) {
 		publish(t, b1, subject, msgID("p", i), []byte{byte(i)})
 	}
 	first := newRecorder()
-	c1, err := b1.Consume(t.Context(), bus.ConsumerSpec{Stream: bus.StreamEvents, Durable: "persist", Concurrency: 1}, func(_ context.Context, d bus.Delivery) error {
+	c1, err := b1.Consume(t.Context(), spec, func(_ context.Context, d bus.Delivery) error {
 		if d.StreamSeq > 4 {
 			return errs.New(errs.CodeUnavailable, "not yet") // leave 5..10 unacknowledged
 		}
@@ -251,7 +264,7 @@ func TestEmbeddedPersistence(t *testing.T) {
 		t.Fatalf("stream holds %d messages after restart; want 10", n)
 	}
 	second := newRecorder()
-	c2, err := b2.Consume(t.Context(), bus.ConsumerSpec{Stream: bus.StreamEvents, Durable: "persist"}, func(_ context.Context, d bus.Delivery) error {
+	c2, err := b2.Consume(t.Context(), spec, func(_ context.Context, d bus.Delivery) error {
 		second.add(d)
 		return nil
 	})
@@ -259,7 +272,7 @@ func TestEmbeddedPersistence(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c2.Stop()
-	waitFor(t, "remaining six delivered", func() bool { return second.distinct() == 6 })
+	waitForWithin(t, max(waitTimeout, redeliveryDeadline), "remaining six delivered", func() bool { return second.distinct() == 6 })
 	for i := range 4 {
 		if second.count(msgID("p", i)) != 0 {
 			t.Errorf("acknowledged message %d redelivered after restart", i)
