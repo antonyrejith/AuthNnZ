@@ -37,12 +37,13 @@ INTEGRATION_ENV := TESTCONTAINERS_RYUK_DISABLED=true
 COVER_MIN := 80
 COVER_STRICT_MIN := 90
 COVER_STRICT := internal/platform/crypto,internal/platform/kms,internal/platform/db,internal/platform/secret
-COVER_EXCLUDE := internal/platform/db/dbtest,internal/platform/kms/kmstest,internal/modules/audit/internal/store/storetest,internal/modules/audit/internal/checkpoint/tsatest,internal/modules/audit/audittest,internal/modules/tenancy/tenancytest,internal/modules/config/configtest,internal/api/platformgen,internal/api/mgmtgen
+COVER_EXCLUDE := internal/platform/db/dbtest,internal/platform/kms/kmstest,internal/modules/audit/internal/store/storetest,internal/modules/audit/internal/checkpoint/tsatest,internal/modules/audit/audittest,internal/modules/tenancy/tenancytest,internal/modules/config/configtest,internal/api/platformgen,internal/api/mgmtgen,cmd/portun
 
 GATES := pincheck lint build test test-integration tidy-check vuln secrets cover-check generate-check
 
 .PHONY: help tools pincheck lint fmt vuln tidy-check build test test-integration test-all \
-	cover cover-check generate generate-check secrets secrets-history hooks gates api-lint api-diff
+	cover cover-check generate generate-check secrets secrets-history hooks gates api-lint api-diff \
+	image compose-up compose-down
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -135,3 +136,15 @@ generate-check: ## Regenerating code must not change the tree
 
 hooks: tools ## Install the git pre-commit hooks (lefthook.yml)
 	$(BIN)/lefthook install
+
+COMPOSE := docker compose -f deploy/compose/compose.yaml
+
+image: ## Build the portun container image (portun:dev)
+	docker build -f deploy/docker/Dockerfile -t portun:dev --build-arg VERSION=dev --build-arg COMMIT=$$(git rev-parse --short HEAD 2>/dev/null || echo unknown) .
+
+compose-up: ## Start the local development stack (builds the image; creates deploy/compose/.env from .env.example)
+	@test -f deploy/compose/.env || { cp deploy/compose/.env.example deploy/compose/.env; echo "created deploy/compose/.env (development-only values)"; }
+	$(COMPOSE) up --build --detach
+
+compose-down: ## Stop the local stack and delete its volumes (OpenBao is in memory, so the database must be reset with it)
+	$(COMPOSE) down --volumes --remove-orphans

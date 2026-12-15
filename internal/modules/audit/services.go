@@ -2,6 +2,7 @@ package audit
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/json"
 
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/checkpoint"
@@ -11,6 +12,7 @@ import (
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/writer"
 	"github.com/antonyrejith/portun/internal/platform/db"
 	"github.com/antonyrejith/portun/internal/platform/errs"
+	"github.com/antonyrejith/portun/internal/platform/secret"
 )
 
 // The Auditor records accesses to audit records and retention actions.
@@ -49,7 +51,23 @@ type (
 	Reconciler = reconcile.Reconciler
 	// ReconcilerConfig configures a Reconciler.
 	ReconcilerConfig = reconcile.Config
+	// Stamper obtains RFC 3161 timestamp tokens for checkpoints.
+	Stamper = checkpoint.Stamper
 )
+
+// NewHTTPStamper returns a Stamper that asks the RFC 3161 timestamp
+// authority at url. When roots is not nil, every token is verified against
+// it before it is accepted.
+func NewHTTPStamper(url string, roots *x509.CertPool) Stamper {
+	return checkpoint.HTTPStamper{URL: url, Roots: roots}
+}
+
+// EnsureReconcilerPublication creates or updates the logical-replication
+// publication the Reconciler follows so that it covers every table of
+// schemas. It must run as the migration owner.
+func EnsureReconcilerPublication(ctx context.Context, ownerURL secret.String, name string, schemas []string) error {
+	return reconcile.EnsurePublication(ctx, ownerURL, name, schemas) //nolint:wrapcheck // errs-coded
+}
 
 // NewWriter validates cfg and returns a Writer.
 func NewWriter(cfg WriterConfig) (*Writer, error) { return writer.New(cfg) } //nolint:wrapcheck // errs-coded

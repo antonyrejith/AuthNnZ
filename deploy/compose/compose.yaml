@@ -1,0 +1,142 @@
+# Local development stack (plan 12 §2): PostgreSQL, OpenBao, Mailpit, the
+# Grafana LGTM stack and the all-in-one portun. Development only: the
+# credentials come from .env (copy .env.example), OpenBao runs in dev mode
+# (in memory) and nothing here is hardened for production.
+#
+#   make compose-up      build the image and start everything
+#   make compose-down    stop and remove containers and volumes
+#
+# The portun image has no shell or curl, so it has no container health check.
+# Start order uses depends_on conditions instead (migrations and the OpenBao
+# transit setup must have succeeded); check the running server with
+#   curl -fsS http://localhost:8080/healthz/ready
+# (see docs/implementation/LOCAL-DEVELOPMENT.md).
+name: portun
+
+x-portun-build: &portun-build
+  context: ../..
+  dockerfile: deploy/docker/Dockerfile
+  # Behind a TLS-inspecting proxy, set PORTUN_BUILD_CA_BUNDLE to the proxy's
+  # CA bundle (PEM) so that the module download in the image build trusts it.
+  secrets: [cabundle]
+
+services:
+  postgres:
+    image: postgres:19.0@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60
+    command: ["postgres", "-c", "wal_level=logical"]
+    environment:
+      POSTGRES_DB: portun
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?copy .env.example to .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d portun"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  openbao:
+    image: openbao/openbao:2.4.4@sha256:595c83b42614a4d2b044608e4593c05b019c5db25bc9c185d8fff3ac96c03ddd
+    command: ["server", "-dev", "-dev-root-token-id=${OPENBAO_DEV_ROOT_TOKEN:?copy .env.example to .env}", "-dev-listen-address=0.0.0.0:8200"]
+    environment:
+      SKIP_SETCAP: "true"
+    ports:
+      - "127.0.0.1:8200:8200"
+    healthcheck:
+      test: ["CMD", "bao", "status", "-address=http://127.0.0.1:8200"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: enables the transit engine and forbids creating keys on first
+  # use (disable_upsert), which portun requires of its KMS mount.
+  openbao-init:
+    image: openbao/openbao:2.4.4@sha256:595c83b42614a4d2b044608e4593c05b019c5db25bc9c185d8fff3ac96c03ddd
+    depends_on:
+      openbao:
+        condition: service_healthy
+    environment:
+      BAO_ADDR: http://openbao:8200
+      BAO_TOKEN: ${OPENBAO_DEV_ROOT_TOKEN:?copy .env.example to .env}
+    entrypoint: ["sh", "-c"]
+    command:
+      - |
+        set -eu
+        bao secrets list | grep -q '^transit/' || bao secrets enable transit
+        bao write transit/config/keys disable_upsert=true
+    restart: "no"
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
+
+  lgtm:
+    image: grafana/otel-lgtm:0.41.1@sha256:1b852b77d7bcadb7699bfe7c78a51d059dff85168de674728cf7abf4474645e5
+    ports:
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:4318:4318"
+
+  # One-shot: creates the database roles (development only) and applies every
+  # migration, then exits.
+  portun-migrate:
+    build: *portun-build
+    command: ["migrate", "--bootstrap-roles", "--reconciler-publication"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PORTUN_DB_OWNER_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/portun?sslmode=disable
+      PORTUN_DB_APP_PASSWORD: ${PORTUN_DB_APP_PASSWORD:?copy .env.example to .env}
+      PORTUN_DB_PLATFORM_PASSWORD: ${PORTUN_DB_PLATFORM_PASSWORD:?copy .env.example to .env}
+    restart: "no"
+
+  portun:
+    build: *portun-build
+    command: ["serve"]
+    depends_on:
+      portun-migrate:
+        condition: service_completed_successfully
+      openbao-init:
+        condition: service_completed_successfully
+    environment:
+      PORTUN_BASE_DOMAIN: ${PORTUN_BASE_DOMAIN:-portun.localhost}
+      # A stable ID: the configuration module's bus consumer is named after it,
+      # and the container's host name changes every time it is recreated.
+      PORTUN_INSTANCE_ID: portun-1
+      PORTUN_HTTP_ADDR: ":8080"
+      PORTUN_DB_APP_URL: postgres://portun_app:${PORTUN_DB_APP_PASSWORD}@postgres:5432/portun?sslmode=disable
+      PORTUN_DB_PLATFORM_URL: postgres://portun_platform:${PORTUN_DB_PLATFORM_PASSWORD}@postgres:5432/portun?sslmode=disable
+      PORTUN_KMS_PROVIDER: ${PORTUN_KMS_PROVIDER:-openbao}
+      PORTUN_KMS_LOCAL_MASTER_KEY: ${PORTUN_KMS_LOCAL_MASTER_KEY:-}
+      PORTUN_KMS_OPENBAO_ADDR: http://openbao:8200
+      PORTUN_KMS_OPENBAO_TOKEN: ${OPENBAO_DEV_ROOT_TOKEN}
+      PORTUN_KMS_OPENBAO_ALLOW_INSECURE_HTTP: "true"
+      PORTUN_AUDIT_FINGERPRINT_ROOT: ${PORTUN_AUDIT_FINGERPRINT_ROOT:?copy .env.example to .env}
+      PORTUN_AUDIT_TSA_URL: ${PORTUN_AUDIT_TSA_URL:?copy .env.example to .env}
+      PORTUN_API_OPERATOR_TOKEN_SHA256: ${PORTUN_API_OPERATOR_TOKEN_SHA256:?copy .env.example to .env}
+      # Superuser in development; production uses a role with only REPLICATION.
+      PORTUN_RECONCILER_REPLICATION_URL: postgres://postgres:${POSTGRES_PASSWORD}@postgres:5432/portun?sslmode=disable
+      PORTUN_TELEMETRY_OTLP_ENDPOINT: http://lgtm:4318
+      PORTUN_TELEMETRY_OTLP_INSECURE: "true"
+      PORTUN_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - portun-data:/var/lib/portun
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    stop_grace_period: 30s
+
+secrets:
+  cabundle:
+    file: ${PORTUN_BUILD_CA_BUNDLE:-/dev/null}
+
+volumes:
+  postgres-data:
+  portun-data:
