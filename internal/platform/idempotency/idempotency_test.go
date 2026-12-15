@@ -163,3 +163,33 @@ func TestWriteReplay(t *testing.T) {
 		t.Fatalf("replay: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
 }
+
+// FuzzValidKey: validKey never panics; it accepts exactly one value of 1 to
+// 255 printable ASCII characters, returns it unchanged, and fails otherwise
+// with a validation problem at the header's pointer.
+func FuzzValidKey(f *testing.F) {
+	for _, s := range []string{"abc-123", "a b!~{}\"'", strings.Repeat("k", 255), strings.Repeat("k", 256), "", "a\tb", "a\x7fb", "café", "\xff"} {
+		f.Add(s, "")
+	}
+	f.Fuzz(func(t *testing.T, key, second string) {
+		printable := key != "" && len(key) <= maxKeyLength
+		for i := range len(key) {
+			printable = printable && key[i] >= 0x20 && key[i] <= 0x7e
+		}
+		got, err := validKey([]string{key})
+		if printable {
+			if err != nil || got != key {
+				t.Fatalf("validKey(%q) = %q, %v; want the key", key, got, err)
+			}
+		} else if !errs.Is(err, errs.CodeValidationFailed) {
+			t.Fatalf("validKey(%q) error = %v; want validation_failed", key, err)
+		}
+		// A repeated header is rejected whatever its values are.
+		if _, err := validKey([]string{key, second}); !errs.Is(err, errs.CodeValidationFailed) {
+			t.Fatalf("validKey of two values: %v", err)
+		}
+		if _, err := validKey(nil); !errs.Is(err, errs.CodeValidationFailed) {
+			t.Fatalf("validKey of no value: %v", err)
+		}
+	})
+}
