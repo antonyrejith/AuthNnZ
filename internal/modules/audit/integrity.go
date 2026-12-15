@@ -13,12 +13,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/store"
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/verify"
 	"github.com/antonyrejith/portun/internal/platform/db/migrate"
 	"github.com/antonyrejith/portun/internal/platform/errs"
 	"github.com/antonyrejith/portun/internal/platform/ids"
+	"github.com/antonyrejith/portun/internal/platform/scope"
 	"github.com/antonyrejith/portun/internal/platform/secret"
 )
 
@@ -140,7 +142,7 @@ func integrityWithChain(ctx context.Context, u secret.String, chainName string, 
 	appender := store.NewAppender(nil)
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
 		for _, t := range tenants {
-			raw, err := integrityOperatorEvent(t, eventType, store.ChainName(chain), op)
+			raw, err := integrityOperatorEvent(ctx, t, eventType, store.ChainName(chain), op)
 			if err != nil {
 				return err
 			}
@@ -158,10 +160,32 @@ func integrityWithChain(ctx context.Context, u secret.String, chainName string, 
 	})
 }
 
-func integrityOperatorEvent(tenant ids.TenantID, eventType, chain string, op Operator) ([]byte, error) {
+// integrityOperatorEvent builds the record of an operator's integrity
+// operation. The channel, request ID and operation come from the request
+// scope of ctx when there is one (the Management API: channel "api", the
+// request's ID and operation, and the trace of the request); without one the
+// operation is portunctl's and the channel is "cli". The client IP and user
+// agent are personal data that this path cannot encrypt (it writes straight
+// to the store, without the key store), so they are omitted.
+func integrityOperatorEvent(ctx context.Context, tenant ids.TenantID, eventType, chain string, op Operator) ([]byte, error) {
 	id, err := ids.New[ids.AuditEventKind]()
 	if err != nil {
 		return nil, errs.Wrap(errs.CodeInternal, err, "new audit event ID")
+	}
+	channel, request := "cli", Request{Operation: "portunctl " + eventType}
+	if req, ok := scope.RequestFrom(ctx); ok {
+		channel = req.Channel
+		if channel == "" {
+			channel = "api"
+		}
+		request = Request{RequestID: req.RequestID, Operation: req.Operation}
+		if sc := trace.SpanContextFromContext(ctx); sc.HasTraceID() {
+			request.TraceID = sc.TraceID().String()
+		}
+	}
+	origin := Origin{Service: "portunctl"}
+	if channel != "cli" {
+		origin.Service = ""
 	}
 	ev := Event{
 		ID:       id,
@@ -171,10 +195,10 @@ func integrityOperatorEvent(tenant ids.TenantID, eventType, chain string, op Ope
 		Type:     eventType,
 		Outcome:  OutcomeSuccess,
 		Actor:    Actor{Type: "platform_operator", ID: op.ID},
-		Channel:  Channel{Type: "cli"},
+		Channel:  Channel{Type: channel},
 		Target:   &Target{Type: "audit_chain", ID: chain},
-		Request:  Request{Operation: "portunctl " + eventType},
-		Origin:   Origin{Service: "portunctl"},
+		Request:  request,
+		Origin:   origin,
 	}
 	if op.Reason != "" {
 		ev.Reason = &Reason{Text: op.Reason}

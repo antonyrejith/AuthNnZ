@@ -28,6 +28,7 @@ import (
 	"github.com/antonyrejith/portun/api/openapi"
 	"github.com/antonyrejith/portun/internal/api/apimw"
 	"github.com/antonyrejith/portun/internal/api/platformgen"
+	"github.com/antonyrejith/portun/internal/modules/config"
 	"github.com/antonyrejith/portun/internal/modules/tenancy"
 	"github.com/antonyrejith/portun/internal/platform/errs"
 	"github.com/antonyrejith/portun/internal/platform/httpx"
@@ -43,6 +44,8 @@ const Prefix = "/platform/v1/"
 type Deps struct {
 	// Tenancy is the tenancy module.
 	Tenancy *tenancy.Module
+	// Config is the configuration module (platform settings).
+	Config *config.Module
 	// Auth configures the bootstrap operator token (B0).
 	Auth apimw.AuthConfig
 	// Authorizer decides permissions; apimw.OperatorAuthorizer when nil.
@@ -59,6 +62,9 @@ func New(d Deps) (http.Handler, error) {
 	if d.Tenancy == nil {
 		return nil, errs.New(errs.CodeInternal, "platform api: Tenancy is required")
 	}
+	if d.Config == nil {
+		return nil, errs.New(errs.CodeInternal, "platform api: Config is required")
+	}
 	if d.Idempotency == nil {
 		return nil, errs.New(errs.CodeInternal, "platform api: Idempotency is required")
 	}
@@ -74,7 +80,7 @@ func New(d Deps) (http.Handler, error) {
 	if authz == nil {
 		authz = apimw.OperatorAuthorizer{}
 	}
-	srv, err := platformgen.NewServer(&handler{tenancy: d.Tenancy}, security{},
+	srv, err := platformgen.NewServer(&handler{tenancy: d.Tenancy, config: d.Config}, security{},
 		platformgen.WithErrorHandler(apimw.ErrorHandler(ops)),
 		platformgen.WithNotFound(apimw.NotFound),
 		platformgen.WithMethodNotAllowed(apimw.MethodNotAllowed),

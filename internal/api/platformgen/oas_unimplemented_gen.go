@@ -116,6 +116,17 @@ func (UnimplementedHandler) ResumeTenant(ctx context.Context, params ResumeTenan
 	return r, ht.ErrNotImplemented
 }
 
+// SetPlatformSetting implements setPlatformSetting operation.
+//
+// Sets the platform's baseline value and override policy of a setting. Tenants and environments
+// inherit the value and cannot loosen the policy. The change is recorded as a platform change and
+// needs a `Change-Reason`.
+//
+// PUT /platform/v1/settings/{key}
+func (UnimplementedHandler) SetPlatformSetting(ctx context.Context, req *SetPlatformSettingRequest, params SetPlatformSettingParams) (r SetPlatformSettingRes, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // SuspendTenant implements suspendTenant operation.
 //
 // Suspends an active tenant: its hosts stop resolving to it. Requires `If-Match` and a

@@ -4,12 +4,16 @@ package audit_test
 
 import (
 	"bytes"
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/antonyrejith/portun/internal/modules/audit"
 	"github.com/antonyrejith/portun/internal/platform/db/dbtest"
 	"github.com/antonyrejith/portun/internal/platform/ids"
+	"github.com/antonyrejith/portun/internal/platform/scope"
 	"github.com/antonyrejith/portun/internal/platform/secret"
 )
 
@@ -86,5 +90,55 @@ func TestIntegrityOperations(t *testing.T) {
 		if b.err() == nil {
 			t.Errorf("%s: succeeded", b.name)
 		}
+	}
+}
+
+// TestIntegrityRecordsChannel: the access record of an integrity operation
+// says "cli" without a request scope (portunctl) and the request's own
+// channel, request ID and operation with one (the Management API).
+//
+// Covers: GOV-16, GOV-18
+func TestIntegrityRecordsChannel(t *testing.T) {
+	t.Parallel()
+	env := dbtest.New(t)
+	op := audit.Operator{ID: "ops-alice"}
+	if _, err := audit.VerifyDatabase(t.Context(), env.PlatformURL, "platform", op, audit.VerifyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx := scope.WithRequest(t.Context(), scope.Request{RequestID: "req_abc", Channel: "api", Operation: "verifyAuditChain", IP: "203.0.113.9"})
+	if _, err := audit.VerifyDatabase(ctx, env.PlatformURL, "platform", op, audit.VerifyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	ctx = scope.WithRequest(t.Context(), scope.Request{RequestID: "req_def", Operation: "x"})
+	if _, err := audit.VerifyDatabase(ctx, env.PlatformURL, "platform", op, audit.VerifyOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	var got [][3]string
+	err := env.DB.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT channel, request_id, event::text FROM audit.events WHERE event_type = 'audit.verified' ORDER BY sequence`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r [3]string
+			if err := rows.Scan(&r[0], &r[1], &r[2]); err != nil {
+				return err
+			}
+			got = append(got, r)
+		}
+		return rows.Err()
+	})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("records = %v, %v", got, err)
+	}
+	if got[0][0] != "cli" || !strings.Contains(got[0][2], `"operation": "portunctl audit.verified"`) {
+		t.Errorf("without a request scope: %v", got[0])
+	}
+	if got[1][0] != "api" || got[1][1] != "req_abc" || !strings.Contains(got[1][2], `"operation": "verifyAuditChain"`) || strings.Contains(got[1][2], "203.0.113.9") {
+		t.Errorf("with a request scope: %v", got[1])
+	}
+	if got[2][0] != "api" {
+		t.Errorf("a scope without a channel: %v", got[2])
 	}
 }

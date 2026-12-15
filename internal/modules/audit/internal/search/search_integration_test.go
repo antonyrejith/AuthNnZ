@@ -80,6 +80,8 @@ func TestSearch(t *testing.T) {
 	}{
 		{"all", search.Query{}, 6},
 		{"actor", search.Query{ActorID: "usr_other"}, 3},
+		{"actor type", search.Query{ActorType: "admin"}, 6},
+		{"other actor type", search.Query{ActorType: "service"}, 0},
 		{"type", search.Query{Type: "widget.created"}, 3},
 		{"outcome", search.Query{Outcome: "failure"}, 3},
 		{"channel", search.Query{Channel: "console"}, 3},

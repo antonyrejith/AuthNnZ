@@ -21,6 +21,8 @@ import (
 	"github.com/antonyrejith/portun/internal/api/apimw"
 	"github.com/antonyrejith/portun/internal/api/platform"
 	"github.com/antonyrejith/portun/internal/modules/audit"
+	"github.com/antonyrejith/portun/internal/modules/config"
+	"github.com/antonyrejith/portun/internal/modules/config/configtest"
 	"github.com/antonyrejith/portun/internal/modules/tenancy"
 	"github.com/antonyrejith/portun/internal/modules/tenancy/tenancytest"
 	"github.com/antonyrejith/portun/internal/platform/db/dbtest"
@@ -34,7 +36,7 @@ import (
 
 func TestMain(m *testing.M) {
 	os.Exit(dbtest.Main(m, dbtest.Options{Sets: []migrate.Set{
-		outbox.Migrations(), keystore.Migrations(), audit.StoreMigrations(), tenancy.Migrations(), idempotency.Migrations(),
+		outbox.Migrations(), keystore.Migrations(), audit.StoreMigrations(), tenancy.Migrations(), config.Migrations(), idempotency.Migrations(),
 	}}))
 }
 
@@ -71,8 +73,19 @@ func newAPI(t *testing.T) *api {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := config.RegisterEvents(f.Stack.Registry); err != nil {
+		t.Fatal(err)
+	}
+	reg, err := configtest.NewRegistry()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.New(config.Deps{DB: f.Env.DB, Auditor: f.Stack.Auditor, Registry: reg, InstanceID: "platform-test", PollInterval: time.Hour})
+	if err != nil {
+		t.Fatal(err)
+	}
 	h, err := platform.New(platform.Deps{
-		Tenancy: f.Module, Auth: apimw.AuthConfig{OperatorTokenSHA256: tokenDigest()}, Idempotency: store,
+		Tenancy: f.Module, Config: cfg, Auth: apimw.AuthConfig{OperatorTokenSHA256: tokenDigest()}, Idempotency: store,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -541,5 +554,45 @@ func TestPlatformAPIIdempotency(t *testing.T) {
 		if res.code != http.StatusOK || res.header.Get("Idempotent-Replayed") != "" {
 			t.Fatalf("GET with a key: %d %v", res.code, res.header)
 		}
+	}
+}
+
+// TestPlatformAPISettings sets the platform's baseline of a setting: the
+// change is audited as a platform change with its reason, an invalid value,
+// policy or key is a validation problem, and a Change-Reason is required.
+//
+// Covers: TEN-06, GOV-11
+func TestPlatformAPISettings(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	path := "/platform/v1/settings/security.audit_retention_days"
+	res := a.call(t, http.MethodPut, path, `{"value":400,"policy":"locked"}`, "Change-Reason", "compliance", "Change-Ticket", "CHG-9")
+	wantStatus(t, res, http.StatusOK)
+	got := decode[struct {
+		Key    string          `json:"key"`
+		Value  json.RawMessage `json:"value"`
+		Policy string          `json:"policy"`
+	}](t, res)
+	if got.Key != "security.audit_retention_days" || string(got.Value) != "400" || got.Policy != "locked" {
+		t.Fatalf("setting = %s", res.body)
+	}
+	events := a.auditEvents(t, config.EventPlatformSettingChanged)
+	if len(events) != 1 || events[0].Reason == nil || events[0].Reason.Text != "compliance" || events[0].Reason.Ticket != "CHG-9" ||
+		events[0].Request.Operation != "setPlatformSetting" || !events[0].TenantID.IsZero() {
+		t.Fatalf("events = %+v", events)
+	}
+	wantStatus(t, a.call(t, http.MethodPut, path, `{"value":500,"policy":"locked"}`, "Change-Reason", "again"), http.StatusOK)
+	wantProblem(t, a.call(t, http.MethodPut, path, `{"value":400,"policy":"locked"}`), http.StatusUnprocessableEntity, errs.CodeValidationFailed)
+	res = a.call(t, http.MethodPut, path, `{"value":5,"policy":"locked"}`, "Change-Reason", "x")
+	wantProblem(t, res, http.StatusUnprocessableEntity, errs.CodeValidationFailed)
+	res = a.call(t, http.MethodPut, path, `{"value":400,"policy":"additive"}`, "Change-Reason", "x")
+	wantProblem(t, res, http.StatusUnprocessableEntity, errs.CodeValidationFailed)
+	if len(res.problem.Errors) == 0 || res.problem.Errors[0].Pointer != "/policy" {
+		t.Fatalf("policy error = %s", res.body)
+	}
+	res = a.call(t, http.MethodPut, "/platform/v1/settings/no.such", `{"value":1,"policy":"locked"}`, "Change-Reason", "x")
+	wantProblem(t, res, http.StatusUnprocessableEntity, errs.CodeValidationFailed)
+	if len(res.problem.Errors) == 0 || res.problem.Errors[0].Pointer != "/path/key" {
+		t.Fatalf("key error = %s", res.body)
 	}
 }

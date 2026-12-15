@@ -261,6 +261,18 @@ func (m *Module) SetSetting(ctx context.Context, level Level, key string, mode M
 	return m.svc.SetSetting(ctx, level, key, mode, value, expectedVersion) //nolint:wrapcheck // already an *errs.Error
 }
 
+// SettingChange is one entry of SetSettings.
+type SettingChange = app.SettingChange
+
+// SetSettings saves several settings at the tenant or environment level in
+// one audited transaction (all or none), reporting every problem found with
+// field pointers "/<index>/value", "/<index>/mode" or "/<index>" (an unknown
+// or repeated key), where index is the position in changes. The error code
+// is that of the first failing change.
+func (m *Module) SetSettings(ctx context.Context, level Level, changes []SettingChange) ([]SettingValue, error) {
+	return m.svc.SetSettings(ctx, level, changes) //nolint:wrapcheck // already an *errs.Error
+}
+
 // ResetSettings returns the settings matching patterns (an exact key,
 // "section.*" or "*") to mode default at the level, or to mode parent where
 // the override policy forbids default. With dryRun it only previews: the

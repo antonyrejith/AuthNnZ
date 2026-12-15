@@ -42,6 +42,7 @@ type AccessRecorder interface {
 // Query filters records. Empty fields do not filter.
 type Query struct {
 	ActorID    string    `json:"actor_id,omitempty"`
+	ActorType  string    `json:"actor_type,omitempty"`
 	TargetType string    `json:"target_type,omitempty"`
 	TargetID   string    `json:"target_id,omitempty"`
 	Type       string    `json:"type,omitempty"`
@@ -61,7 +62,7 @@ const MaxFilterLength = 256
 func (q Query) Validate() error {
 	var fields []errs.FieldError
 	for name, v := range map[string]string{
-		"actor_id": q.ActorID, "target_type": q.TargetType, "target_id": q.TargetID, "type": q.Type,
+		"actor_id": q.ActorID, "actor_type": q.ActorType, "target_type": q.TargetType, "target_id": q.TargetID, "type": q.Type,
 		"category": q.Category, "channel": q.Channel, "outcome": q.Outcome, "request_id": q.RequestID, "trace_id": q.TraceID,
 	} {
 		if len(v) > MaxFilterLength {
@@ -80,7 +81,7 @@ func (q Query) Validate() error {
 // binding identifies the query for page tokens.
 func (q Query) binding(chain uuid.UUID) string {
 	return strings.Join([]string{
-		"audit.search", chain.String(), q.ActorID, q.TargetType, q.TargetID, q.Type, q.Category,
+		"audit.search", chain.String(), q.ActorID, q.ActorType, q.TargetType, q.TargetID, q.Type, q.Category,
 		q.Channel, q.Outcome, q.From.UTC().Format(time.RFC3339Nano), q.To.UTC().Format(time.RFC3339Nano), q.RequestID, q.TraceID,
 	}, "|")
 }
@@ -154,7 +155,7 @@ func (s *Service) search(ctx context.Context, tx pgx.Tx, chain uuid.UUID, q Quer
 		where = append(where, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
 	}
 	for col, v := range map[string]string{
-		"actor_id": q.ActorID, "target_type": q.TargetType, "target_id": q.TargetID, "event_type": q.Type,
+		"actor_id": q.ActorID, "actor_type": q.ActorType, "target_type": q.TargetType, "target_id": q.TargetID, "event_type": q.Type,
 		"category": q.Category, "channel": q.Channel, "outcome": q.Outcome, "request_id": q.RequestID, "trace_id": q.TraceID,
 	} {
 		if v != "" {

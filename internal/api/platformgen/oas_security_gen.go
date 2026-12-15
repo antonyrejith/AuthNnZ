@@ -35,19 +35,20 @@ func findAuthorization(h http.Header, prefix string) (string, bool) {
 
 // operationRolesOperatorToken is a private map storing roles per operation.
 var operationRolesOperatorToken = map[string][]string{
-	AddHostOperation:          []string{},
-	CreatePartnerOperation:    []string{},
-	CreateTenantOperation:     []string{},
-	DeleteTenantOperation:     []string{},
-	ExportTenantOperation:     []string{},
-	GetOperationOperation:     []string{},
-	GetTenantOperation:        []string{},
-	ListEnvironmentsOperation: []string{},
-	ListTenantsOperation:      []string{},
-	RemoveHostOperation:       []string{},
-	ResumeTenantOperation:     []string{},
-	SuspendTenantOperation:    []string{},
-	UpdateTenantOperation:     []string{},
+	AddHostOperation:            []string{},
+	CreatePartnerOperation:      []string{},
+	CreateTenantOperation:       []string{},
+	DeleteTenantOperation:       []string{},
+	ExportTenantOperation:       []string{},
+	GetOperationOperation:       []string{},
+	GetTenantOperation:          []string{},
+	ListEnvironmentsOperation:   []string{},
+	ListTenantsOperation:        []string{},
+	RemoveHostOperation:         []string{},
+	ResumeTenantOperation:       []string{},
+	SetPlatformSettingOperation: []string{},
+	SuspendTenantOperation:      []string{},
+	UpdateTenantOperation:       []string{},
 }
 
 // GetRolesForOperatorToken returns the required roles for the given operation.

@@ -1,0 +1,1466 @@
+openapi: 3.2.0
+info:
+  title: Portun Management API
+  version: 1.0.0
+  summary: Tenant administration API of the Portun platform.
+  description: |
+    The Management API is used by tenant administrators and automation to
+    manage a tenant's configuration, settings and audit trail (decision D-16,
+    ADR-0009, ADR-0018). Release B0 serves configuration objects, settings and
+    the audit log; the resources of identity and applications follow in B1.
+
+    **Tenant and environment.** The tenant is always the one that the request's
+    `Host` header resolves to (tenancy module); it is never a parameter. An
+    unknown host is answered with `404 not_found` and a host of a suspended
+    tenant with `403 permission_denied`. Environment-level operations name the
+    environment in the path (`/v1/environments/{environment_id}/...`); it must
+    belong to the resolved tenant, else the answer is `404 not_found`,
+    identical to the answer for an unknown environment. Any host of a tenant
+    can manage every environment of the tenant.
+
+    **Conventions.** Request and response bodies use `snake_case`. Identifiers
+    are TypeIDs (`env_...`, `cfg_...`, `aud_...`). Every error is an RFC 9457
+    problem (`application/problem+json`, schema `Problem`). A configuration
+    object carries a `version` that is returned as the `ETag` header and must be
+    sent back in `If-Match` to change its draft; a missing or stale `If-Match`
+    is answered with `412 precondition_failed`. Operations that create state
+    with `POST` may be sent with an `Idempotency-Key` header: a repeated
+    request with the same key and content returns the stored response with
+    `Idempotent-Replayed: true` for 24 hours. Keys are scoped to the tenant.
+
+    **Authentication (B0).** A bootstrap operator bearer token. It is replaced
+    by administrator sign-in through the platform's own OIDC and per-scope
+    authorization in release B1 (T1.8).
+
+    **Vendor extensions.** Every operation declares `x-required-permission`
+    (the permission it needs) and `x-audit-event` (the audit event type it
+    writes, or `none` for operations that write nothing). `x-audit-reason:
+    required` marks operations that need a `Change-Reason` header.
+  contact:
+    name: Portun platform team
+    url: https://docs.portun.io
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Portun
+servers:
+  - url: https://{tenant_host}
+    description: A host name of the tenant (the host selects the tenant).
+    variables:
+      tenant_host:
+        default: login.example.com
+tags:
+  - name: Configuration
+    description: Versioned configuration objects of an environment, and their publication.
+  - name: Settings
+    description: Settings with inheritance along platform, tenant and environment.
+  - name: Audit
+    description: Search, view, export and verification of the tenant's audit trail.
+security:
+  - operatorToken: []
+paths:
+  /v1/environments/{environment_id}/config/objects:
+    post:
+      operationId: createConfigDraft
+      tags: [Configuration]
+      summary: Create a configuration draft
+      description: >-
+        Saves a draft of the object `kind`/`name`: a new object, or a new draft
+        version of an existing one (at most one open draft per object, else
+        `409 conflict`). The spec must satisfy the JSON Schema of the kind.
+      x-required-permission: management.config.write
+      x-audit-event: config.draft_saved
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/ChangeTicket'
+      requestBody:
+        required: true
+        description: The draft to save.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateConfigDraftRequest'
+      responses:
+        '201':
+          description: The draft was saved.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+            Location:
+              description: The URL of the object.
+              required: true
+              schema:
+                type: string
+                maxLength: 200
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigDraft'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config/objects/{object_id}:
+    get:
+      operationId: getConfigObject
+      tags: [Configuration]
+      summary: Get a configuration object
+      description: Returns an object of the environment with its `ETag`.
+      x-required-permission: management.config.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+      responses:
+        '200':
+          description: The object.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigObject'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+  /v1/environments/{environment_id}/config/objects/{object_id}/draft:
+    put:
+      operationId: updateConfigDraft
+      tags: [Configuration]
+      summary: Replace the open draft of an object
+      description: >-
+        Replaces the spec of the open draft. `If-Match` (the object's `ETag`)
+        is required; a missing or stale value is answered with 412. The
+        response carries the object's new `ETag`.
+      x-required-permission: management.config.write
+      x-audit-event: config.draft_saved
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+        - $ref: '#/components/parameters/IfMatch'
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/ChangeTicket'
+      requestBody:
+        required: true
+        description: The new spec.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateConfigDraftRequest'
+      responses:
+        '200':
+          description: The updated draft version.
+          headers:
+            ETag:
+              $ref: '#/components/headers/ETag'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigVersion'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config/objects/{object_id}:validate:
+    post:
+      operationId: validateConfigObject
+      tags: [Configuration]
+      summary: Validate a version of an object
+      description: >-
+        Checks one version against its kind (JSON Schema and CEL type check)
+        and reports every problem. It writes nothing. A report with problems
+        is still a `200`; its `valid` is false.
+      x-required-permission: management.config.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+        - name: version
+          in: query
+          description: The version to validate.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+      responses:
+        '200':
+          description: The validation report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ValidationReport'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config/objects/{object_id}/versions:
+    get:
+      operationId: listConfigVersions
+      tags: [Configuration]
+      summary: List the versions of an object
+      description: Returns a page of the object's versions, newest first.
+      x-required-permission: management.config.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+      responses:
+        '200':
+          description: A page of versions.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigVersionList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config/objects/{object_id}/diff:
+    get:
+      operationId: diffConfigVersions
+      tags: [Configuration]
+      summary: Compare two versions of an object
+      description: Returns the field-level difference between the specs of two versions.
+      x-required-permission: management.config.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+        - name: from
+          in: query
+          description: The version to compare from.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+        - name: to
+          in: query
+          description: The version to compare to.
+          required: true
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 2147483647
+      responses:
+        '200':
+          description: The difference.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ConfigDiff'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config:publish:
+    post:
+      operationId: publishConfig
+      tags: [Configuration]
+      summary: Publish drafts and compile the environment's bundle
+      description: >-
+        Publishes the open draft of each named object and compiles the
+        environment's bundle in one audited transaction. With no objects it
+        publishes the current settings and specs as a new bundle (this is how
+        a setting change reaches the data plane). Requires a `Change-Reason`.
+      x-required-permission: management.config.publish
+      x-audit-event: config.bundle_published
+      x-audit-reason: required
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ChangeReasonRequired'
+        - $ref: '#/components/parameters/ChangeTicket'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The objects to publish.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PublishRequest'
+      responses:
+        '200':
+          description: The publication.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/config/objects/{object_id}:rollback:
+    post:
+      operationId: rollbackConfigObject
+      tags: [Configuration]
+      summary: Roll an object back to an earlier version
+      description: >-
+        Creates a new version that copies the spec of `to_version`, publishes
+        it and compiles the bundle. Requires a `Change-Reason`.
+      x-required-permission: management.config.publish
+      x-audit-event: config.rolled_back
+      x-audit-reason: required
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ObjectId'
+        - $ref: '#/components/parameters/ChangeReasonRequired'
+        - $ref: '#/components/parameters/ChangeTicket'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The version to roll back to.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RollbackRequest'
+      responses:
+        '200':
+          description: The publication of the rolled-back object.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Publication'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '409': {$ref: '#/components/responses/Conflict'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/settings:
+    get:
+      operationId: getEffectiveSettings
+      tags: [Settings]
+      summary: Get the effective settings of an environment
+      description: >-
+        Returns, for each requested setting (all when `keys` is omitted), the
+        mode in force, the value saved at the environment, the effective value
+        after merging along platform, tenant and environment, the level it
+        comes from, the override policy and the version of the row each level
+        contributed.
+      x-required-permission: management.settings.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/SettingKeys'
+      responses:
+        '200':
+          description: The effective settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EffectiveSettingList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+    patch:
+      operationId: updateEnvironmentSettings
+      tags: [Settings]
+      summary: Change settings of an environment
+      description: >-
+        Changes several settings at the environment level in one request (media
+        type `application/merge-patch+json`: an object that maps a setting key
+        to its change; keys that are not named are left alone). The request is
+        atomic: every change is checked first and all are saved in one audited
+        transaction, or none is. A failure reports every problem with a
+        pointer `/<key>/value`, `/<key>/mode` or `/<key>/expected_version`; the
+        status is that of the first failing key (422 for an invalid or
+        out-of-bounds value, 403 for a locked setting, 412 for a stale
+        `expected_version`). A setting change reaches the data plane when the
+        environment is next published.
+      x-required-permission: management.settings.write
+      x-audit-event: config.setting_changed
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/ChangeTicket'
+      requestBody:
+        required: true
+        description: The settings to change, by key.
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/SettingsPatch'
+      responses:
+        '200':
+          description: The changed settings as they are now in force.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EffectiveSettingList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/environments/{environment_id}/settings:reset:
+    post:
+      operationId: resetSettings
+      tags: [Settings]
+      summary: Reset settings of an environment
+      description: >-
+        Returns the settings that match the patterns (an exact key,
+        `section.*` or `*`) to mode `default`, or to mode `parent` where their
+        override policy forbids default. With `dry_run` it only previews the
+        effective settings as they would be afterwards. A `Change-Reason` is
+        required unless `dry_run` is true.
+      x-required-permission: management.settings.write
+      x-audit-event: config.settings_reset
+      parameters:
+        - $ref: '#/components/parameters/EnvironmentId'
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/ChangeTicket'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        description: The settings to reset.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ResetSettingsRequest'
+      responses:
+        '200':
+          description: The settings that were (or would be) reset, as they are (or would be) in force.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResetSettingsResult'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/settings:
+    get:
+      operationId: getTenantSettings
+      tags: [Settings]
+      summary: Get the effective settings of the tenant
+      description: Like `getEffectiveSettings`, at the tenant level.
+      x-required-permission: management.settings.read
+      x-audit-event: none
+      parameters:
+        - $ref: '#/components/parameters/SettingKeys'
+      responses:
+        '200':
+          description: The effective settings.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EffectiveSettingList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+    patch:
+      operationId: updateTenantSettings
+      tags: [Settings]
+      summary: Change settings of the tenant
+      description: Like `updateEnvironmentSettings`, at the tenant level.
+      x-required-permission: management.settings.write
+      x-audit-event: config.setting_changed
+      parameters:
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/ChangeTicket'
+      requestBody:
+        required: true
+        description: The settings to change, by key.
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/SettingsPatch'
+      responses:
+        '200':
+          description: The changed settings as they are now in force.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EffectiveSettingList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '412': {$ref: '#/components/responses/PreconditionFailed'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+  /v1/audit/events:
+    get:
+      operationId: searchAuditEvents
+      tags: [Audit]
+      summary: Search audit events
+      description: >-
+        Returns a page of the tenant's audit records, newest first. The search
+        is itself audited (`audit.searched`) before any record is read; if
+        that record cannot be written the search fails.
+      x-required-permission: management.audit.read
+      x-audit-event: audit.searched
+      parameters:
+        - name: actor_id
+          in: query
+          description: Only records of this actor.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: actor_type
+          in: query
+          description: Only records of actors of this type (for example `admin`).
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: target_type
+          in: query
+          description: Only records about this type of object.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: target_id
+          in: query
+          description: Only records about this object.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: type
+          in: query
+          description: Only records of this event type (for example `config.draft_saved`).
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: category
+          in: query
+          description: Only records of this category.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: channel
+          in: query
+          description: Only records that arrived through this channel (`api`, `console`, ...).
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: outcome
+          in: query
+          description: Only records with this outcome.
+          required: false
+          schema:
+            type: string
+            enum: [success, failure]
+        - name: from
+          in: query
+          description: Only records that occurred at or after this time.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          description: Only records that occurred before this time.
+          required: false
+          schema:
+            type: string
+            format: date-time
+        - name: request_id
+          in: query
+          description: Only records of this request.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - name: trace_id
+          in: query
+          description: Only records of this trace.
+          required: false
+          schema: {$ref: '#/components/schemas/Filter'}
+        - $ref: '#/components/parameters/PageSize'
+        - $ref: '#/components/parameters/PageToken'
+      responses:
+        '200':
+          description: A page of audit records.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditRecordList'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/audit/events/{event_id}:
+    get:
+      operationId: getAuditEvent
+      tags: [Audit]
+      summary: Get an audit event
+      description: >-
+        Returns one of the tenant's audit records. The view is itself audited
+        (`audit.viewed`) before the record is read. An event of another tenant
+        is reported as not found.
+      x-required-permission: management.audit.read
+      x-audit-event: audit.viewed
+      parameters:
+        - name: event_id
+          in: path
+          description: The audit event.
+          required: true
+          schema:
+            $ref: '#/components/schemas/AuditEventId'
+      responses:
+        '200':
+          description: The audit record.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditRecord'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '404': {$ref: '#/components/responses/NotFound'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/audit:export:
+    post:
+      operationId: exportAuditEvents
+      tags: [Audit]
+      summary: Export the audit chain
+      description: >-
+        Streams the tenant's audit chain in the verifiable JSON Lines export
+        format (a header, the checkpoints and signing keys, then the events
+        with their hashes), which can be verified offline. The range is
+        widened to whole checkpoints. The export is itself audited
+        (`audit.exported`) before any record is read. An error that occurs
+        after the first bytes were sent aborts the stream; a client must treat
+        a stream that ends without the last event of the range as failed.
+      x-required-permission: management.audit.export
+      x-audit-event: audit.exported
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        description: "The range to export (default: the whole chain)."
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditExportRequest'
+      responses:
+        '200':
+          description: The export as JSON Lines.
+          content:
+            application/jsonl:
+              schema:
+                type: string
+                format: binary
+                description: One JSON document per line.
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+  /v1/audit:verify:
+    post:
+      operationId: verifyAuditChain
+      tags: [Audit]
+      summary: Verify the integrity of the audit chain
+      description: >-
+        Recomputes the event hashes, chain links, gapless sequences, Merkle
+        roots, checkpoint signatures and timestamp tokens of the tenant's audit
+        chain (range widened to whole checkpoints) and reports every failure.
+        The verification is itself audited (`audit.verified`) before any
+        record is read. A chain with failures is still a `200`; its `ok` is
+        false.
+      x-required-permission: management.audit.verify
+      x-audit-event: audit.verified
+      parameters:
+        - $ref: '#/components/parameters/ChangeReason'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        description: "The range to verify (default: the whole chain)."
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AuditVerifyRequest'
+      responses:
+        '200':
+          description: The verification report.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuditVerification'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
+        '503': {$ref: '#/components/responses/Unavailable'}
+components:
+  securitySchemes:
+    operatorToken:
+      type: http
+      scheme: bearer
+      description: The bootstrap operator token (release B0).
+  parameters:
+    EnvironmentId:
+      name: environment_id
+      in: path
+      description: An environment of the tenant that the host resolves to.
+      required: true
+      schema:
+        $ref: '#/components/schemas/EnvironmentId'
+    ObjectId:
+      name: object_id
+      in: path
+      description: A configuration object of the environment.
+      required: true
+      schema:
+        $ref: '#/components/schemas/ConfigObjectId'
+    IfMatch:
+      name: If-Match
+      in: header
+      description: >-
+        The object's current `ETag` (a strong validator such as `"3"`). A
+        missing or stale value is answered with 412.
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 64
+    ChangeReason:
+      name: Change-Reason
+      in: header
+      description: Why the change is made (recorded in the audit record; at most 500 characters).
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 500
+    ChangeReasonRequired:
+      name: Change-Reason
+      in: header
+      description: Why the change is made (recorded in the audit record; at most 500 characters).
+      required: true
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 500
+    ChangeTicket:
+      name: Change-Ticket
+      in: header
+      description: The change ticket that authorizes the change (at most 100 characters).
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 100
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      description: >-
+        A client-chosen key (1 to 255 printable ASCII characters). A repeated
+        request with the same key and content returns the stored response with
+        `Idempotent-Replayed: true`; the same key with other content is
+        rejected with 422; a request still running is answered with 409.
+      required: false
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    PageSize:
+      name: page_size
+      in: query
+      description: The number of items to return.
+      required: false
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 500
+        default: 50
+    PageToken:
+      name: page_token
+      in: query
+      description: The `next_page_token` of the previous page.
+      required: false
+      schema:
+        type: string
+        maxLength: 2048
+    SettingKeys:
+      name: keys
+      in: query
+      description: A comma-separated list of setting keys; all settings when omitted.
+      required: false
+      style: form
+      explode: false
+      schema:
+        type: array
+        maxItems: 200
+        items:
+          type: string
+          minLength: 1
+          maxLength: 128
+  headers:
+    ETag:
+      description: The object's version as a strong validator, for example `"3"`.
+      required: true
+      schema:
+        type: string
+        maxLength: 64
+  responses:
+    BadRequest:
+      description: The request is malformed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unauthenticated:
+      description: Authentication is required (`unauthenticated`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PermissionDenied:
+      description: The caller is not allowed to do this, or the tenant is suspended (`permission_denied`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    NotFound:
+      description: The resource does not exist, or the host is unknown (`not_found`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Conflict:
+      description: The request conflicts with the state of the resource (`conflict`).
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    PreconditionFailed:
+      description: '`If-Match` or `expected_version` is missing or does not match the current version (`precondition_failed`).'
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    ValidationFailed:
+      description: The request is well formed but invalid (`validation_failed`); `errors` locates the fields.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+    Unavailable:
+      description: The access to the audit trail could not be recorded or the audit store is unavailable (`unavailable`); nothing was returned.
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/Problem'
+  schemas:
+    EnvironmentId:
+      type: string
+      description: An environment identifier.
+      pattern: '^env_[0-9a-z]{26}$'
+      minLength: 30
+      maxLength: 30
+      examples: [env_01h455vb4pex5vsknk084sn02q]
+    ConfigObjectId:
+      type: string
+      description: A configuration object identifier.
+      pattern: '^cfg_[0-9a-z]{26}$'
+      minLength: 30
+      maxLength: 30
+      examples: [cfg_01h455vb4pex5vsknk084sn02q]
+    AuditEventId:
+      type: string
+      description: An audit event identifier.
+      pattern: '^aud_[0-9a-z]{26}$'
+      minLength: 30
+      maxLength: 30
+      examples: [aud_01h455vb4pex5vsknk084sn02q]
+    Filter:
+      type: string
+      description: A text filter (at most 256 bytes).
+      minLength: 1
+      maxLength: 256
+    Problem:
+      type: object
+      description: An RFC 9457 problem details document.
+      required: [type, title, status, code]
+      properties:
+        type:
+          type: string
+          description: A URI that identifies the problem type.
+          maxLength: 200
+        title:
+          type: string
+          description: A short summary of the problem type.
+          maxLength: 200
+        status:
+          type: integer
+          description: The HTTP status code.
+          minimum: 400
+          maximum: 599
+        code:
+          type: string
+          description: A stable, machine-readable error code.
+          maxLength: 64
+          examples: [validation_failed]
+        detail:
+          type: string
+          description: An explanation specific to this occurrence.
+          maxLength: 2000
+        instance:
+          type: string
+          description: The path of the request.
+          maxLength: 2000
+        trace_id:
+          type: string
+          description: The trace of the request.
+          maxLength: 64
+        request_id:
+          type: string
+          description: The identifier of the request.
+          maxLength: 64
+        errors:
+          type: array
+          description: The invalid fields of a validation failure.
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      description: One invalid field.
+      required: [pointer, code, detail]
+      properties:
+        pointer:
+          type: string
+          description: A JSON Pointer (RFC 6901) to the field.
+          maxLength: 500
+        code:
+          type: string
+          description: A stable code of the problem with the field.
+          maxLength: 64
+        detail:
+          type: string
+          description: A description of the problem with the field.
+          maxLength: 1000
+    ConfigSpec:
+      type: object
+      description: The spec of a configuration object; it must satisfy the JSON Schema of the object's kind.
+      additionalProperties: true
+    ConfigObject:
+      type: object
+      description: A configuration object of an environment.
+      required: [id, environment_id, kind, name, status, current_version, version, created_at, updated_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/ConfigObjectId'
+        environment_id:
+          $ref: '#/components/schemas/EnvironmentId'
+        kind:
+          type: string
+          maxLength: 64
+        name:
+          type: string
+          maxLength: 128
+        status:
+          type: string
+          enum: [active, archived]
+        current_version:
+          type: integer
+          description: The published version in force; 0 when none is published.
+          minimum: 0
+        version:
+          type: integer
+          format: int64
+          description: The object's version (its `ETag`), for optimistic concurrency.
+          minimum: 1
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    ConfigVersion:
+      type: object
+      description: One version of an object's spec.
+      required: [object_id, version, status, spec, checksum, change_note, created_by, created_at]
+      properties:
+        object_id:
+          $ref: '#/components/schemas/ConfigObjectId'
+        version:
+          type: integer
+          minimum: 1
+        status:
+          type: string
+          enum: [draft, published, archived]
+        spec:
+          $ref: '#/components/schemas/ConfigSpec'
+        checksum:
+          type: string
+          description: '`sha256:` and the hex SHA-256 of the canonical (RFC 8785) spec.'
+          maxLength: 80
+        change_note:
+          type: string
+          maxLength: 1000
+        created_by:
+          type: string
+          maxLength: 200
+        created_at:
+          type: string
+          format: date-time
+        published_at:
+          type: string
+          format: date-time
+    ConfigVersionList:
+      type: object
+      description: A page of versions, newest first.
+      required: [items, next_page_token]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/ConfigVersion'
+        next_page_token:
+          type: string
+          description: The token of the next page; empty on the last page.
+          maxLength: 2048
+    ConfigDraft:
+      type: object
+      description: A saved draft with its object.
+      required: [object, version]
+      properties:
+        object:
+          $ref: '#/components/schemas/ConfigObject'
+        version:
+          $ref: '#/components/schemas/ConfigVersion'
+    CreateConfigDraftRequest:
+      type: object
+      description: The input of createConfigDraft.
+      required: [kind, name, spec]
+      additionalProperties: false
+      properties:
+        kind:
+          type: string
+          description: A registered kind (dotted lowercase).
+          pattern: '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$'
+          minLength: 1
+          maxLength: 64
+        name:
+          type: string
+          description: The name of the object within its kind.
+          pattern: '^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$'
+          minLength: 1
+          maxLength: 128
+        spec:
+          $ref: '#/components/schemas/ConfigSpec'
+        note:
+          type: string
+          description: A change note (at most 1000 bytes).
+          maxLength: 1000
+    UpdateConfigDraftRequest:
+      type: object
+      description: The input of updateConfigDraft.
+      required: [spec]
+      additionalProperties: false
+      properties:
+        spec:
+          $ref: '#/components/schemas/ConfigSpec'
+        note:
+          type: string
+          description: A change note (at most 1000 bytes).
+          maxLength: 1000
+    ValidationIssue:
+      type: object
+      description: One problem found in a spec.
+      required: [pointer, code, message]
+      properties:
+        pointer:
+          type: string
+          description: A JSON Pointer relative to the spec.
+          maxLength: 500
+        code:
+          type: string
+          maxLength: 64
+        message:
+          type: string
+          maxLength: 1000
+    ValidationReport:
+      type: object
+      description: The result of validating one version.
+      required: [object_id, version, valid, issues]
+      properties:
+        object_id:
+          $ref: '#/components/schemas/ConfigObjectId'
+        version:
+          type: integer
+          minimum: 1
+        valid:
+          type: boolean
+        issues:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/ValidationIssue'
+    DiffEntry:
+      type: object
+      description: One changed field (RFC 6902 operation and path with both values).
+      required: [op, path]
+      properties:
+        op:
+          type: string
+          enum: [add, remove, replace]
+        path:
+          type: string
+          maxLength: 1000
+        before:
+          description: The value in the `from` version (any JSON value; absent for an added field).
+        after:
+          description: The value in the `to` version (any JSON value; absent for a removed field).
+    ConfigDiff:
+      type: object
+      description: The difference between two versions.
+      required: [object_id, from, to, items]
+      properties:
+        object_id:
+          $ref: '#/components/schemas/ConfigObjectId'
+        from:
+          type: integer
+          minimum: 1
+        to:
+          type: integer
+          minimum: 1
+        items:
+          type: array
+          maxItems: 10000
+          items:
+            $ref: '#/components/schemas/DiffEntry'
+    PublishRequest:
+      type: object
+      description: The input of publishConfig.
+      required: [object_ids]
+      additionalProperties: false
+      properties:
+        object_ids:
+          type: array
+          description: The objects whose open drafts are published; empty to publish only the current settings and specs.
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/ConfigObjectId'
+        note:
+          type: string
+          description: A change note (at most 1000 bytes).
+          maxLength: 1000
+    RollbackRequest:
+      type: object
+      description: The input of rollbackConfigObject.
+      required: [to_version]
+      additionalProperties: false
+      properties:
+        to_version:
+          type: integer
+          description: The version whose spec is copied into a new version.
+          minimum: 1
+          maximum: 2147483647
+        note:
+          type: string
+          description: A change note (at most 1000 bytes).
+          maxLength: 1000
+    PublishedObject:
+      type: object
+      description: An object version made current by a publication.
+      required: [object_id, version]
+      properties:
+        object_id:
+          $ref: '#/components/schemas/ConfigObjectId'
+        version:
+          type: integer
+          minimum: 1
+    Publication:
+      type: object
+      description: One publication of an environment.
+      required: [environment_id, bundle_version, checksum, published_at, published_by, change_note, objects]
+      properties:
+        environment_id:
+          $ref: '#/components/schemas/EnvironmentId'
+        bundle_version:
+          type: integer
+          format: int64
+          description: The version of the compiled bundle.
+          minimum: 1
+        checksum:
+          type: string
+          maxLength: 80
+        published_at:
+          type: string
+          format: date-time
+        published_by:
+          type: string
+          maxLength: 200
+        change_note:
+          type: string
+          maxLength: 1000
+        objects:
+          type: array
+          maxItems: 100
+          items:
+            $ref: '#/components/schemas/PublishedObject'
+    SettingMode:
+      type: string
+      description: How a level obtains the value of a setting.
+      enum: [default, parent, own]
+    SettingPolicy:
+      type: string
+      description: The override policy of a setting.
+      enum: [overridable, bounded, additive, locked]
+    SettingLevel:
+      type: string
+      description: A level of the settings hierarchy.
+      enum: [platform, tenant, environment]
+    SettingKey:
+      type: string
+      description: A setting key (dotted lowercase).
+      pattern: '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$'
+      minLength: 1
+      maxLength: 128
+    SettingVersions:
+      type: object
+      description: The version of the row each level contributed (0 when that level saved nothing).
+      properties:
+        platform:
+          type: integer
+          format: int64
+          minimum: 0
+        tenant:
+          type: integer
+          format: int64
+          minimum: 0
+        environment:
+          type: integer
+          format: int64
+          minimum: 0
+    EffectiveSetting:
+      type: object
+      description: The resolved state of one setting at one level.
+      required: [key, mode, value, source, policy, versions]
+      properties:
+        key:
+          $ref: '#/components/schemas/SettingKey'
+        mode:
+          $ref: '#/components/schemas/SettingMode'
+        own_value:
+          description: The value saved at the level (mode `own`); absent otherwise. Any JSON value.
+        value:
+          description: The effective value after merging along the hierarchy. Any JSON value.
+        source:
+          $ref: '#/components/schemas/SettingLevel'
+        policy:
+          $ref: '#/components/schemas/SettingPolicy'
+        versions:
+          $ref: '#/components/schemas/SettingVersions'
+    EffectiveSettingList:
+      type: object
+      description: Settings with their resolved state.
+      required: [items]
+      properties:
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/EffectiveSetting'
+    SettingChange:
+      type: object
+      description: The change of one setting.
+      required: [mode]
+      additionalProperties: false
+      properties:
+        mode:
+          $ref: '#/components/schemas/SettingMode'
+        value:
+          description: The value, required in mode `own` and not allowed otherwise. Any JSON value that satisfies the setting's schema.
+        expected_version:
+          type: integer
+          format: int64
+          description: The version of the row saved at this level (0 when nothing is saved); the change is rejected with 412 when it differs. Omit to skip the check.
+          minimum: 0
+    SettingsPatch:
+      type: object
+      description: Changes by setting key (at least one, at most 100).
+      minProperties: 1
+      maxProperties: 100
+      additionalProperties:
+        $ref: '#/components/schemas/SettingChange'
+    ResetSettingsRequest:
+      type: object
+      description: The input of resetSettings.
+      required: [scope]
+      additionalProperties: false
+      properties:
+        scope:
+          type: array
+          description: The settings to reset, each an exact key, `section.*` or `*`.
+          minItems: 1
+          maxItems: 100
+          items:
+            type: string
+            minLength: 1
+            maxLength: 130
+        dry_run:
+          type: boolean
+          description: Only preview the result (default false).
+          default: false
+    ResetSettingsResult:
+      type: object
+      description: The settings that were or would be reset.
+      required: [dry_run, items]
+      properties:
+        dry_run:
+          type: boolean
+        items:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/EffectiveSetting'
+    AuditEventBody:
+      type: object
+      description: >-
+        An audit record as stored (ADR-0008): `id`, `time`, `category`,
+        `type`, `outcome`, `actor`, `channel`, `target`, `change`, `reason`,
+        `request`, `origin`, `details` and `integrity` (sequence, hash and
+        previous hash). Personal data is encrypted and secrets are redacted.
+      additionalProperties: true
+    AuditRecord:
+      type: object
+      description: A stored audit record and its position in the chain.
+      required: [sequence, recorded_at, event]
+      properties:
+        sequence:
+          type: integer
+          format: int64
+          description: The position in the tenant's chain.
+          minimum: 1
+        recorded_at:
+          type: string
+          format: date-time
+        event:
+          $ref: '#/components/schemas/AuditEventBody'
+    AuditRecordList:
+      type: object
+      description: A page of audit records, newest first.
+      required: [items, next_page_token]
+      properties:
+        items:
+          type: array
+          maxItems: 500
+          items:
+            $ref: '#/components/schemas/AuditRecord'
+        next_page_token:
+          type: string
+          description: The token of the next page; empty on the last page.
+          maxLength: 2048
+    AuditExportRequest:
+      type: object
+      description: The range of an export (positions in the chain; widened to whole checkpoints).
+      additionalProperties: false
+      properties:
+        from_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        to_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+    AuditVerifyRequest:
+      type: object
+      description: >-
+        The range of a verification: positions in the chain and/or recording
+        times (the narrower bound wins; widened to whole checkpoints).
+      additionalProperties: false
+      properties:
+        from_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        to_sequence:
+          type: integer
+          format: int64
+          minimum: 1
+        from:
+          type: string
+          format: date-time
+        to:
+          type: string
+          format: date-time
+    AuditFailure:
+      type: object
+      description: One integrity finding.
+      required: [kind, detail]
+      properties:
+        kind:
+          type: string
+          description: The kind of finding, for example `hash_mismatch`, `chain_broken` or `sequence_gap`.
+          maxLength: 64
+        sequence:
+          type: integer
+          format: int64
+          description: The position in the chain, when the finding is about one event.
+          minimum: 1
+        checkpoint_id:
+          type: string
+          maxLength: 64
+        detail:
+          type: string
+          maxLength: 2000
+    AuditVerification:
+      type: object
+      description: The result of verifying the audit chain.
+      required: [ok, chain, from_sequence, to_sequence, events, checkpoints, retention_marks, unanchored, tsa_verified, tsa_unverified, keys_from_source, truncated, failures]
+      properties:
+        ok:
+          type: boolean
+          description: True when no failure was found.
+        chain:
+          type: string
+          maxLength: 64
+        from_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        to_sequence:
+          type: integer
+          format: int64
+          minimum: 0
+        events:
+          type: integer
+          format: int64
+          description: The number of events checked.
+          minimum: 0
+        checkpoints:
+          type: integer
+          minimum: 0
+        retention_marks:
+          type: integer
+          minimum: 0
+        unanchored:
+          type: integer
+          format: int64
+          description: The number of events after the last checkpoint.
+          minimum: 0
+        tsa_verified:
+          type: integer
+          minimum: 0
+        tsa_unverified:
+          type: integer
+          minimum: 0
+        keys_from_source:
+          type: boolean
+          description: True when no trusted signing keys were configured, so the keys published in the store were used (this proves consistency, not authenticity).
+        truncated:
+          type: boolean
+          description: True when more failures were found than are reported.
+        failures:
+          type: array
+          maxItems: 1000
+          items:
+            $ref: '#/components/schemas/AuditFailure'

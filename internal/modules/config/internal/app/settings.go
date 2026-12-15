@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"slices"
 	"strconv"
@@ -226,6 +227,122 @@ func (s *Service) SetSetting(ctx context.Context, level domain.Level, key string
 		return domain.SettingRow{}, err //nolint:wrapcheck // already an *errs.Error
 	}
 	return out, nil
+}
+
+// SettingChange is one entry of SetSettings: the same inputs as SetSetting.
+type SettingChange struct {
+	Key   string
+	Mode  domain.Mode
+	Value json.RawMessage
+	// ExpectedVersion is the saved row's version (0 when nothing is saved);
+	// negative skips the check.
+	ExpectedVersion int64
+}
+
+// SetSettings saves several settings at the tenant or environment level in
+// one audited transaction: either every change is saved, or none is. Every
+// problem found is reported together as one error whose field pointers are
+// "/<index>/value", "/<index>/mode" or "/<index>" (an unknown key), with the
+// index of the change in changes. The error's code is that of the first
+// failing change (validation_failed, permission_denied for a locked setting,
+// precondition_failed for a stale version); a failure that is not a
+// client error aborts at once.
+func (s *Service) SetSettings(ctx context.Context, level domain.Level, changes []SettingChange) ([]domain.SettingRow, error) {
+	t, err := levelScope(ctx, level)
+	if err != nil {
+		return nil, err
+	}
+	if len(changes) == 0 {
+		return nil, fieldError("/", "required", "name at least one setting")
+	}
+	defs, err := s.checkChanges(changes)
+	if err != nil {
+		return nil, err
+	}
+	var out []domain.SettingRow
+	err = s.auditor.Change(ctx, func(ctx context.Context, tx *audit.Tx) error {
+		out = out[:0]
+		var fs []errs.FieldError
+		code := errs.Code("")
+		for i, c := range changes {
+			row, err := s.saveSetting(ctx, tx, t, level, defs[i], c.Mode, c.Value, c.ExpectedVersion)
+			if err == nil {
+				out = append(out, row)
+				continue
+			}
+			var pe *errs.Error
+			if !errors.As(err, &pe) || !clientError(pe.Code()) {
+				return err
+			}
+			if code == "" {
+				code = pe.Code()
+			}
+			fs = append(fs, batchFields(i, pe)...)
+		}
+		if len(fs) > 0 {
+			return errs.New(code, "the settings could not be saved").WithFields(fs...)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err //nolint:wrapcheck // already an *errs.Error
+	}
+	return out, nil
+}
+
+// checkChanges resolves the definitions of the changes and validates the
+// values against their schemas, reporting every problem together.
+func (s *Service) checkChanges(changes []SettingChange) ([]*settingDef, error) {
+	defs := make([]*settingDef, len(changes))
+	var fields []errs.FieldError
+	seen := map[string]bool{}
+	for i, c := range changes {
+		idx := "/" + strconv.Itoa(i)
+		def, ok := s.reg.setting(c.Key)
+		switch {
+		case !ok:
+			fields = append(fields, errs.FieldError{Pointer: idx, Code: "unknown", Detail: "the setting " + strconv.Quote(c.Key) + " is not registered"})
+			continue
+		case seen[c.Key]:
+			fields = append(fields, errs.FieldError{Pointer: idx, Code: "duplicate", Detail: "the setting " + strconv.Quote(c.Key) + " is given twice"})
+			continue
+		}
+		seen[c.Key] = true
+		defs[i] = def
+		if c.Mode == domain.ModeOwn && len(c.Value) > 0 {
+			for _, issue := range validateAgainst(def.schema, c.Value) {
+				fields = append(fields, errs.FieldError{Pointer: idx + "/value" + issue.Pointer, Code: issue.Code, Detail: issue.Message})
+			}
+		}
+	}
+	if len(fields) > 0 {
+		return nil, errs.New(errs.CodeValidationFailed, "the settings are invalid").WithFields(fields...)
+	}
+	return defs, nil
+}
+
+// clientError reports whether code is a problem with the request that
+// SetSettings reports per change.
+func clientError(code errs.Code) bool {
+	return code == errs.CodeValidationFailed || code == errs.CodePermissionDenied || code == errs.CodePreconditionFailed
+}
+
+// batchFields re-points the field errors of change i to "/<i>/...". An error
+// without fields (a locked setting, a stale version) becomes one field.
+func batchFields(i int, e *errs.Error) []errs.FieldError {
+	idx := "/" + strconv.Itoa(i)
+	if fs := e.Fields(); len(fs) > 0 {
+		out := make([]errs.FieldError, len(fs))
+		for j, f := range fs {
+			out[j] = errs.FieldError{Pointer: idx + f.Pointer, Code: f.Code, Detail: f.Detail}
+		}
+		return out
+	}
+	pointer := idx + "/value"
+	if e.Code() == errs.CodePreconditionFailed {
+		pointer = idx + "/expected_version"
+	}
+	return []errs.FieldError{{Pointer: pointer, Code: string(e.Code()), Detail: e.Message()}}
 }
 
 // saveSetting checks the override policy against the parent's effective

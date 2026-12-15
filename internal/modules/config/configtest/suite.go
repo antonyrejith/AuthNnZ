@@ -46,6 +46,7 @@ func RunSuite(t *testing.T) {
 		{"SettingsPolicies", settingsPolicies},
 		{"SettingsValidation", settingsValidation},
 		{"SettingsReset", settingsReset},
+		{"SettingsBatch", settingsBatch},
 		{"PlatformSettings", platformSettings},
 		{"Isolation", isolationScenario},
 		{"ConcurrentPublish", concurrentPublish},
@@ -595,6 +596,76 @@ func settingsValidation(t *testing.T) {
 	}
 	_, err = m.Bundle(tctx)
 	wantCode(t, err, errs.CodeInvalidRequest)
+}
+
+// settingsBatch saves several settings in one transaction: all or none, with
+// every problem reported under the index of its change.
+func settingsBatch(t *testing.T) {
+	t.Helper()
+	f := NewFixture(t)
+	m := f.Module
+	tn, env := f.Tenant(t), Environment(t)
+	tctx, ectx := Ctx(t, tn, ids.EnvironmentID{}), Ctx(t, tn, env)
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+
+	// Unknown, repeated and invalid entries are found before anything is written.
+	_, err := m.SetSettings(tctx, config.LevelTenant, []config.SettingChange{
+		{Key: ProductName, Mode: config.ModeOwn, Value: raw(`""`)},
+		{Key: "no.such", Mode: config.ModeOwn, Value: raw(`"x"`)},
+		{Key: MaxUsers, Mode: config.ModeOwn, Value: raw(`5`)},
+		{Key: MaxUsers, Mode: config.ModeOwn, Value: raw(`6`)},
+	})
+	wantCode(t, err, errs.CodeValidationFailed)
+	for _, p := range []string{"/0/value", "/1", "/3"} {
+		wantField(t, err, p)
+	}
+	_, err = m.SetSettings(tctx, config.LevelTenant, nil)
+	wantCode(t, err, errs.CodeValidationFailed)
+	_, err = m.SetSettings(tctx, config.LevelPlatform, []config.SettingChange{{Key: ProductName, Mode: config.ModeDefault}})
+	wantCode(t, err, errs.CodeInvalidRequest)
+
+	// A policy or version problem of one change rolls back the others, and all are reported.
+	_, err = m.SetSettings(tctx, config.LevelTenant, []config.SettingChange{
+		{Key: MaxUsers, Mode: config.ModeOwn, Value: raw(`500`), ExpectedVersion: -1},
+		{Key: AuditRetentionDays, Mode: config.ModeDefault},
+		{Key: SessionIdleTimeout, Mode: config.ModeOwn, Value: raw(`600`), ExpectedVersion: 5},
+		{Key: ProductName, Mode: config.ModeOwn, Value: raw(`"Acme"`), ExpectedVersion: -1},
+		{Key: LoginMethods, Mode: config.ModeOwn, Value: raw(`["unknown_method_set"]`), ExpectedVersion: -1},
+	})
+	wantCode(t, err, errs.CodePermissionDenied)
+	for _, p := range []string{"/1/value", "/2/expected_version", "/4/value"} {
+		if !hasPointer(err, p) {
+			t.Fatalf("no field error at %s: %v", p, err)
+		}
+	}
+	cur, err := m.EffectiveSettingsAt(tctx, config.LevelTenant, []string{MaxUsers, ProductName})
+	ok(t, err)
+	if string(cur[0].Value) != `10000` || string(cur[1].Value) != `"Portun"` {
+		t.Fatalf("a failed batch saved something: %+v", cur)
+	}
+
+	// A valid batch is saved together.
+	rows, err := m.SetSettings(ectx, config.LevelTenant, []config.SettingChange{
+		{Key: MaxUsers, Mode: config.ModeOwn, Value: raw(`500`)},
+		{Key: ProductName, Mode: config.ModeOwn, Value: raw(`"Acme"`)},
+	})
+	ok(t, err)
+	if len(rows) != 2 || rows[0].Key != MaxUsers || rows[0].Version != 1 || rows[1].Key != ProductName {
+		t.Fatalf("rows = %+v", rows)
+	}
+	cur, err = m.EffectiveSettings(ectx, []string{MaxUsers, ProductName})
+	ok(t, err)
+	if string(cur[0].Value) != `500` || string(cur[1].Value) != `"Acme"` {
+		t.Fatalf("effective = %+v", cur)
+	}
+	rows, err = m.SetSettings(ectx, config.LevelEnvironment, []config.SettingChange{{Key: ProductName, Mode: config.ModeParent, ExpectedVersion: 0}})
+	ok(t, err)
+	if len(rows) != 1 || rows[0].Level() != config.LevelEnvironment {
+		t.Fatalf("environment rows = %+v", rows)
+	}
+	if !auditTypes(t, f.Env)[config.EventSettingChanged] {
+		t.Error("no setting_changed audit record")
+	}
 }
 
 func settingsReset(t *testing.T) {
