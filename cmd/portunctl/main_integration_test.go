@@ -4,10 +4,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/antonyrejith/portun/internal/modules/audit"
 	"github.com/antonyrejith/portun/internal/platform/db/dbtest"
@@ -39,6 +42,14 @@ func TestAuditCommands(t *testing.T) {
 	out := runOK(exitOK, "audit", "verify", "--db-url", url, "--actor", "ops", "--reason", "check")
 	if !strings.Contains(out, "chain platform: OK") {
 		t.Errorf("verify output: %s", out)
+	}
+	// The CLI has no request scope: its access records say channel "cli".
+	var channel string
+	err := env.DB.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT channel FROM audit.events WHERE event_type = 'audit.verified' ORDER BY sequence LIMIT 1`).Scan(&channel)
+	})
+	if err != nil || channel != "cli" {
+		t.Errorf("channel of the verify record = %q, %v", channel, err)
 	}
 	runOK(exitOK, "audit", "export", "--db-url", url, "--actor", "ops", "--out", file)
 	out = runOK(exitOK, "audit", "verify", "--file", file, "--json")

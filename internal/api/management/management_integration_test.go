@@ -762,6 +762,21 @@ func TestManagementAudit(t *testing.T) {
 	if !ver.Ok || ver.Chain != sa.tenant.ID.String() || ver.Events != 4 || ver.FromSequence != 1 || ver.ToSequence != 4 || !ver.KeysFromSource || ver.Failures == nil || len(ver.Failures) != 0 {
 		t.Fatalf("verification = %s", res.body)
 	}
+	// The record of the verification says how it arrived: the API, with this request's ID and operation.
+	verifyID := res.header.Get("X-Request-Id")
+	res = a.call(t, sa.host, http.MethodGet, "/v1/audit/events?type=audit.verified", "")
+	wantStatus(t, res, http.StatusOK)
+	verified := decode[page](t, res)
+	if len(verified.Items) != 1 {
+		t.Fatalf("audit.verified records = %s", res.body)
+	}
+	ev := verified.Items[0].Event
+	channel, _ := ev["channel"].(map[string]any)
+	request, _ := ev["request"].(map[string]any)
+	reason, _ := ev["reason"].(map[string]any)
+	if channel["type"] != "api" || request["request_id"] != verifyID || verifyID == "" || request["operation"] != "verifyAuditChain" || reason["text"] != "quarterly review" {
+		t.Fatalf("audit.verified record = %v", ev)
+	}
 	res = a.call(t, sa.host, http.MethodPost, "/v1/audit:verify", `{"from_sequence":1,"to_sequence":2}`)
 	if got := decode[struct {
 		Ok     bool  `json:"ok"`
