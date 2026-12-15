@@ -20,6 +20,9 @@ var (
 	rn5AllowedHeaders = map[string]string{
 		"POST": "Authorization,Change-Reason,Change-Ticket,Content-Type,Idempotency-Key",
 	}
+	rn18AllowedHeaders = map[string]string{
+		"PUT": "Authorization,Change-Reason,Change-Ticket,Content-Type",
+	}
 	rn6AllowedHeaders = map[string]string{
 		"GET":  "Authorization",
 		"POST": "Authorization,Change-Reason,Change-Ticket,Content-Type,Idempotency-Key",
@@ -43,7 +46,7 @@ var (
 	rn16AllowedHeaders = map[string]string{
 		"POST": "Authorization,Change-Reason,Change-Ticket,Idempotency-Key,If-Match",
 	}
-	rn17AllowedHeaders = map[string]string{
+	rn19AllowedHeaders = map[string]string{
 		"POST": "Authorization,Change-Reason,Change-Ticket,Idempotency-Key,If-Match",
 	}
 )
@@ -189,6 +192,42 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 							allowedMethods: "POST",
 							allowedHeaders: rn5AllowedHeaders,
 							acceptPost:     "application/json",
+							acceptPatch:    "",
+						})
+					}
+
+					return
+				}
+
+			case 's': // Prefix: "settings/"
+
+				if l := len("settings/"); len(elem) >= l && elem[0:l] == "settings/" {
+					elem = elem[l:]
+				} else {
+					break
+				}
+
+				// Param: "key"
+				// Leaf parameter, slashes are prohibited
+				idx := strings.IndexByte(elem, '/')
+				if idx >= 0 {
+					break
+				}
+				args[0] = elem
+				elem = ""
+
+				if len(elem) == 0 {
+					// Leaf node.
+					switch r.Method {
+					case "PUT":
+						s.handleSetPlatformSettingRequest([1]string{
+							args[0],
+						}, elemIsEscaped, w, r)
+					default:
+						s.notAllowed(w, r, notAllowedParams{
+							allowedMethods: "PUT",
+							allowedHeaders: rn18AllowedHeaders,
+							acceptPost:     "",
 							acceptPatch:    "",
 						})
 					}
@@ -440,7 +479,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 								default:
 									s.notAllowed(w, r, notAllowedParams{
 										allowedMethods: "POST",
-										allowedHeaders: rn17AllowedHeaders,
+										allowedHeaders: rn19AllowedHeaders,
 										acceptPost:     "",
 										acceptPatch:    "",
 									})
@@ -642,6 +681,40 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 						r.pathPattern = "/platform/v1/partners"
 						r.args = args
 						r.count = 0
+						return r, true
+					default:
+						return
+					}
+				}
+
+			case 's': // Prefix: "settings/"
+
+				if l := len("settings/"); len(elem) >= l && elem[0:l] == "settings/" {
+					elem = elem[l:]
+				} else {
+					break
+				}
+
+				// Param: "key"
+				// Leaf parameter, slashes are prohibited
+				idx := strings.IndexByte(elem, '/')
+				if idx >= 0 {
+					break
+				}
+				args[0] = elem
+				elem = ""
+
+				if len(elem) == 0 {
+					// Leaf node.
+					switch method {
+					case "PUT":
+						r.name = SetPlatformSettingOperation
+						r.summary = "Set a platform setting"
+						r.operationID = "setPlatformSetting"
+						r.operationGroup = ""
+						r.pathPattern = "/platform/v1/settings/{key}"
+						r.args = args
+						r.count = 1
 						return r, true
 					default:
 						return

@@ -13,6 +13,7 @@ import (
 
 	"github.com/antonyrejith/portun/internal/api/apimw"
 	"github.com/antonyrejith/portun/internal/api/platform"
+	"github.com/antonyrejith/portun/internal/modules/config"
 	"github.com/antonyrejith/portun/internal/modules/tenancy"
 	"github.com/antonyrejith/portun/internal/platform/errs"
 	"github.com/antonyrejith/portun/internal/platform/httpx"
@@ -44,6 +45,7 @@ func newHandler(t *testing.T, authz apimw.Authorizer) http.Handler {
 	t.Helper()
 	h, err := platform.New(platform.Deps{
 		Tenancy:     new(tenancy.Module),
+		Config:      new(config.Module),
 		Auth:        apimw.AuthConfig{OperatorTokenSHA256: tokenDigest()},
 		Authorizer:  authz,
 		Idempotency: new(idempotency.Store),
@@ -141,6 +143,7 @@ func TestAPIRejectsWithoutPermission(t *testing.T) {
 		{http.MethodPost, "/platform/v1/tenants/" + tenantID + ":suspend", "", authed("If-Match", `"1"`, "Change-Reason", "x")},
 		{http.MethodPost, "/platform/v1/tenants/" + tenantID + ":export", "", nil},
 		{http.MethodDelete, "/platform/v1/hosts/app.example.com", "", nil},
+		{http.MethodPut, "/platform/v1/settings/session.idle", `{"value":1,"policy":"locked"}`, authed("Change-Reason", "x")},
 	} {
 		headers := tt.headers
 		if headers == nil {
@@ -214,6 +217,10 @@ func TestAPIValidation(t *testing.T) {
 		{"ticket too long", http.MethodPost, "/platform/v1/tenants/" + tenantID + ":suspend", "", authed("If-Match", `"1"`, "Change-Reason", "x", "Change-Ticket", strings.Repeat("t", 101)), 422, errs.CodeValidationFailed, "/headers/Change-Ticket"},
 		{"idempotency key too long", http.MethodPost, "/platform/v1/tenants", goodTenant, authed("Idempotency-Key", strings.Repeat("k", 256)), 422, errs.CodeValidationFailed, "/headers/Idempotency-Key"},
 		{"host path too long", http.MethodDelete, "/platform/v1/hosts/" + strings.Repeat("a", 254), "", nil, 422, errs.CodeValidationFailed, "/path/host"},
+		{"setting key pattern", http.MethodPut, "/platform/v1/settings/Bad_Key", `{"value":1,"policy":"locked"}`, authed("Change-Reason", "x"), 422, errs.CodeValidationFailed, "/path/key"},
+		{"setting policy not in the enum", http.MethodPut, "/platform/v1/settings/session.idle", `{"value":1,"policy":"open"}`, authed("Change-Reason", "x"), 422, errs.CodeValidationFailed, "/policy"},
+		{"setting without a value", http.MethodPut, "/platform/v1/settings/session.idle", `{"policy":"locked"}`, authed("Change-Reason", "x"), 422, errs.CodeValidationFailed, "/value"},
+		{"setting without a reason", http.MethodPut, "/platform/v1/settings/session.idle", `{"value":1,"policy":"locked"}`, nil, 422, errs.CodeValidationFailed, "/headers/Change-Reason"},
 		{"host body", http.MethodPost, "/platform/v1/tenants/" + tenantID + "/hosts", `{"environment_id":"nope","host":"a.example.com"}`, nil, 422, errs.CodeValidationFailed, "/environment_id"},
 	}
 	for _, tt := range tests {
@@ -253,9 +260,10 @@ func TestNewRequiresDependencies(t *testing.T) {
 		deps platform.Deps
 	}{
 		{"nothing", platform.Deps{}},
-		{"no idempotency store", platform.Deps{Tenancy: new(tenancy.Module)}},
-		{"no tenancy module", platform.Deps{Idempotency: new(idempotency.Store)}},
-		{"bad digest", platform.Deps{Tenancy: new(tenancy.Module), Idempotency: new(idempotency.Store), Auth: apimw.AuthConfig{OperatorTokenSHA256: "zz"}}},
+		{"no idempotency store", platform.Deps{Tenancy: new(tenancy.Module), Config: new(config.Module)}},
+		{"no tenancy module", platform.Deps{Config: new(config.Module), Idempotency: new(idempotency.Store)}},
+		{"no config module", platform.Deps{Tenancy: new(tenancy.Module), Idempotency: new(idempotency.Store)}},
+		{"bad digest", platform.Deps{Tenancy: new(tenancy.Module), Config: new(config.Module), Idempotency: new(idempotency.Store), Auth: apimw.AuthConfig{OperatorTokenSHA256: "zz"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

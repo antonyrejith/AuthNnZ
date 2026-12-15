@@ -17,12 +17,13 @@ import (
 )
 
 var regexMap = map[string]ogenregex.Regexp{
-	"^[a-z0-9-]+$":                   ogenregex.MustCompile("^[a-z0-9-]+$"),
-	"^[a-z][a-z0-9-]{1,38}[a-z0-9]$": ogenregex.MustCompile("^[a-z][a-z0-9-]{1,38}[a-z0-9]$"),
-	"^env_[0-9a-z]{26}$":             ogenregex.MustCompile("^env_[0-9a-z]{26}$"),
-	"^opr_[0-9a-z]{26}$":             ogenregex.MustCompile("^opr_[0-9a-z]{26}$"),
-	"^ptn_[0-9a-z]{26}$":             ogenregex.MustCompile("^ptn_[0-9a-z]{26}$"),
-	"^ten_[0-9a-z]{26}$":             ogenregex.MustCompile("^ten_[0-9a-z]{26}$"),
+	"^[a-z0-9-]+$":                           ogenregex.MustCompile("^[a-z0-9-]+$"),
+	"^[a-z][a-z0-9-]{1,38}[a-z0-9]$":         ogenregex.MustCompile("^[a-z][a-z0-9-]{1,38}[a-z0-9]$"),
+	"^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$": ogenregex.MustCompile("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$"),
+	"^env_[0-9a-z]{26}$":                     ogenregex.MustCompile("^env_[0-9a-z]{26}$"),
+	"^opr_[0-9a-z]{26}$":                     ogenregex.MustCompile("^opr_[0-9a-z]{26}$"),
+	"^ptn_[0-9a-z]{26}$":                     ogenregex.MustCompile("^ptn_[0-9a-z]{26}$"),
+	"^ten_[0-9a-z]{26}$":                     ogenregex.MustCompile("^ten_[0-9a-z]{26}$"),
 }
 var (
 	// Allocate option closure once.

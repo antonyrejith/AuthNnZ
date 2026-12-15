@@ -46,6 +46,8 @@ tags:
     description: Host names that resolve to a tenant environment.
   - name: Operations
     description: Long-running operations.
+  - name: Settings
+    description: The platform's baseline of the settings that tenants inherit.
 security:
   - operatorToken: []
 paths:
@@ -433,6 +435,46 @@ paths:
         '403': {$ref: '#/components/responses/PermissionDenied'}
         '404': {$ref: '#/components/responses/NotFound'}
         '422': {$ref: '#/components/responses/ValidationFailed'}
+  /platform/v1/settings/{key}:
+    put:
+      operationId: setPlatformSetting
+      tags: [Settings]
+      summary: Set a platform setting
+      description: >-
+        Sets the platform's baseline value and override policy of a setting.
+        Tenants and environments inherit the value and cannot loosen the
+        policy. The change is recorded as a platform change and needs a
+        `Change-Reason`.
+      x-required-permission: platform.settings.write
+      x-audit-event: config.platform_setting_changed
+      x-audit-reason: required
+      parameters:
+        - name: key
+          in: path
+          description: The setting key (dotted lowercase).
+          required: true
+          schema:
+            $ref: '#/components/schemas/SettingKey'
+        - $ref: '#/components/parameters/ChangeReasonRequired'
+        - $ref: '#/components/parameters/ChangeTicket'
+      requestBody:
+        required: true
+        description: The platform's value and policy.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetPlatformSettingRequest'
+      responses:
+        '200':
+          description: The platform setting as it is now.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformSetting'
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthenticated'}
+        '403': {$ref: '#/components/responses/PermissionDenied'}
+        '422': {$ref: '#/components/responses/ValidationFailed'}
   /platform/v1/operations/{operation_id}:
     get:
       operationId: getOperation
@@ -625,6 +667,37 @@ components:
       type: string
       description: The lifecycle status of a tenant.
       enum: [active, suspended, deleting, deleted]
+    SettingKey:
+      type: string
+      description: A setting key (dotted lowercase).
+      pattern: '^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*)*$'
+      minLength: 1
+      maxLength: 128
+    SettingPolicy:
+      type: string
+      description: The override policy of a setting.
+      enum: [overridable, bounded, additive, locked]
+    SetPlatformSettingRequest:
+      type: object
+      description: The input of setPlatformSetting.
+      required: [value, policy]
+      additionalProperties: false
+      properties:
+        value:
+          description: The platform's value; any JSON value that satisfies the setting's schema.
+        policy:
+          $ref: '#/components/schemas/SettingPolicy'
+    PlatformSetting:
+      type: object
+      description: The platform's value and policy of a setting.
+      required: [key, value, policy]
+      properties:
+        key:
+          $ref: '#/components/schemas/SettingKey'
+        value:
+          description: The platform's value. Any JSON value.
+        policy:
+          $ref: '#/components/schemas/SettingPolicy'
     Problem:
       type: object
       description: An RFC 9457 problem details document.

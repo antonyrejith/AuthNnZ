@@ -23,19 +23,20 @@ func TestPlatformOperationTable(t *testing.T) {
 		method, path, permission, event string
 		reason                          bool
 	}{
-		"createPartner":    {"POST", "/platform/v1/partners", "platform.partners.write", "partner.created", false},
-		"createTenant":     {"POST", "/platform/v1/tenants", "platform.tenants.write", "tenant.created", false},
-		"listTenants":      {"GET", "/platform/v1/tenants", "platform.tenants.read", "none", false},
-		"getTenant":        {"GET", "/platform/v1/tenants/{tenant_id}", "platform.tenants.read", "none", false},
-		"updateTenant":     {"PATCH", "/platform/v1/tenants/{tenant_id}", "platform.tenants.write", "tenant.updated", false},
-		"suspendTenant":    {"POST", "/platform/v1/tenants/{tenant_id}:suspend", "platform.tenants.write", "tenant.suspended", true},
-		"resumeTenant":     {"POST", "/platform/v1/tenants/{tenant_id}:resume", "platform.tenants.write", "tenant.resumed", true},
-		"deleteTenant":     {"POST", "/platform/v1/tenants/{tenant_id}:delete", "platform.tenants.write", "tenant.deleted", true},
-		"exportTenant":     {"POST", "/platform/v1/tenants/{tenant_id}:export", "platform.tenants.export", "tenant.export_requested", false},
-		"getOperation":     {"GET", "/platform/v1/operations/{operation_id}", "platform.operations.read", "none", false},
-		"listEnvironments": {"GET", "/platform/v1/tenants/{tenant_id}/environments", "platform.tenants.read", "none", false},
-		"addHost":          {"POST", "/platform/v1/tenants/{tenant_id}/hosts", "platform.hosts.write", "tenant_host.added", false},
-		"removeHost":       {"DELETE", "/platform/v1/hosts/{host}", "platform.hosts.write", "tenant_host.removed", false},
+		"createPartner":      {"POST", "/platform/v1/partners", "platform.partners.write", "partner.created", false},
+		"createTenant":       {"POST", "/platform/v1/tenants", "platform.tenants.write", "tenant.created", false},
+		"listTenants":        {"GET", "/platform/v1/tenants", "platform.tenants.read", "none", false},
+		"getTenant":          {"GET", "/platform/v1/tenants/{tenant_id}", "platform.tenants.read", "none", false},
+		"updateTenant":       {"PATCH", "/platform/v1/tenants/{tenant_id}", "platform.tenants.write", "tenant.updated", false},
+		"suspendTenant":      {"POST", "/platform/v1/tenants/{tenant_id}:suspend", "platform.tenants.write", "tenant.suspended", true},
+		"resumeTenant":       {"POST", "/platform/v1/tenants/{tenant_id}:resume", "platform.tenants.write", "tenant.resumed", true},
+		"deleteTenant":       {"POST", "/platform/v1/tenants/{tenant_id}:delete", "platform.tenants.write", "tenant.deleted", true},
+		"exportTenant":       {"POST", "/platform/v1/tenants/{tenant_id}:export", "platform.tenants.export", "tenant.export_requested", false},
+		"getOperation":       {"GET", "/platform/v1/operations/{operation_id}", "platform.operations.read", "none", false},
+		"listEnvironments":   {"GET", "/platform/v1/tenants/{tenant_id}/environments", "platform.tenants.read", "none", false},
+		"addHost":            {"POST", "/platform/v1/tenants/{tenant_id}/hosts", "platform.hosts.write", "tenant_host.added", false},
+		"removeHost":         {"DELETE", "/platform/v1/hosts/{host}", "platform.hosts.write", "tenant_host.removed", false},
+		"setPlatformSetting": {"PUT", "/platform/v1/settings/{key}", "platform.settings.write", "config.platform_setting_changed", true},
 	}
 	all := ops.All()
 	if len(all) != len(want) {

@@ -96,3 +96,47 @@ func TestRuleset(t *testing.T) {
 		})
 	}
 }
+
+// TestRulesetManagement: the Management specification passes the Portun
+// ruleset, and copies that break one convention each fail it.
+//
+// Covers: GOV-11
+func TestRulesetManagement(t *testing.T) {
+	t.Parallel()
+	vacuum := vacuumPath(t)
+	spec, err := os.ReadFile(filepath.Join("management", "openapi.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := string(spec)
+	if ok, out := lint(t, vacuum, filepath.Join("management", "openapi.yaml")); !ok {
+		t.Fatalf("the Management specification fails its own ruleset:\n%s", out)
+	}
+	mutate := func(old, replacement string) string {
+		if strings.Count(original, old) < 1 {
+			t.Fatalf("the specification has no %q to break", old)
+		}
+		return strings.Replace(original, old, replacement, 1)
+	}
+	tests := []struct{ name, spec string }{
+		{"no x-audit-event", mutate("      x-audit-event: none\n", "")},
+		{"no x-required-permission", mutate("      x-required-permission: management.config.read\n", "")},
+		{"no operationId", mutate("      operationId: createConfigDraft\n", "")},
+		{"malformed permission", mutate("x-required-permission: management.config.write", "x-required-permission: Everything")},
+		{"audit reason other than required", mutate("      x-audit-reason: required", "      x-audit-reason: optional")},
+		{"error response not problem+json", mutate("    NotFound:\n      description: The resource does not exist, or the host is unknown (`not_found`).\n      content:\n        application/problem+json:", "    NotFound:\n      description: The resource does not exist, or the host is unknown (`not_found`).\n      content:\n        application/json:")},
+	}
+	dir := t.TempDir()
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(dir, strings.ReplaceAll(tt.name, " ", "-")+string(rune('a'+i))+".yaml")
+			if err := os.WriteFile(path, []byte(tt.spec), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if ok, out := lint(t, vacuum, path); ok {
+				t.Fatalf("vacuum accepted a specification with %s:\n%s", tt.name, out)
+			}
+		})
+	}
+}

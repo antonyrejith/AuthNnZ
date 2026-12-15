@@ -7,10 +7,14 @@ package audittest
 
 import (
 	"context"
+	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/antonyrejith/portun/internal/modules/audit"
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/reconcile"
+	"github.com/antonyrejith/portun/internal/modules/audit/internal/store"
+	"github.com/antonyrejith/portun/internal/modules/audit/internal/store/storetest"
 	"github.com/antonyrejith/portun/internal/platform/bus"
 	"github.com/antonyrejith/portun/internal/platform/db/dbtest"
 	"github.com/antonyrejith/portun/internal/platform/ids"
@@ -31,11 +35,17 @@ func AssertAllAudited(tb testing.TB, env *dbtest.Env, exclude ...string) {
 	reconcile.AssertAllAudited(tb, env, exclude...)
 }
 
-// discard is a spool publisher that drops what it receives.
-type discard struct{}
+// capture is a spool publisher that keeps what it receives.
+type capture struct {
+	mu   sync.Mutex
+	msgs []bus.Message
+}
 
-func (discard) Publish(context.Context, bus.Message) (bus.PubAck, error) {
-	return bus.PubAck{Stream: bus.StreamAudit, Sequence: 1}, nil
+func (c *capture) Publish(_ context.Context, m bus.Message) (bus.PubAck, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.msgs = append(c.msgs, m)
+	return bus.PubAck{Stream: bus.StreamAudit, Sequence: uint64(len(c.msgs))}, nil
 }
 
 // Stack is an Auditor with its dependencies on a test database.
@@ -43,6 +53,42 @@ type Stack struct {
 	Auditor  *audit.Auditor
 	Registry *audit.Registry
 	Keys     *keystore.Store
+	// Spool holds the events recorded outside transactions; Spooled ships it.
+	Spool *audit.Spool
+	pub   *capture
+}
+
+// Spooled ships the spool and returns every event it has shipped so far (the
+// events recorded outside transactions: audit-log reads, failures), oldest
+// first.
+func (s *Stack) Spooled(tb testing.TB) []audit.Event {
+	tb.Helper()
+	if _, err := s.Spool.ShipOnce(tb.Context()); err != nil {
+		tb.Fatalf("ship the spool: %v", err)
+	}
+	s.pub.mu.Lock()
+	defer s.pub.mu.Unlock()
+	out := make([]audit.Event, 0, len(s.pub.msgs))
+	for _, m := range s.pub.msgs {
+		var ev audit.Event
+		if err := json.Unmarshal(m.Data, &ev); err != nil {
+			tb.Fatalf("decode a spooled event: %v", err)
+		}
+		out = append(out, ev)
+	}
+	return out
+}
+
+// AppendEvents stores one record of each type on the chain of tenant, as the
+// audit writer would (hash-chained, without checkpoints), and returns them.
+func AppendEvents(tb testing.TB, env *dbtest.Env, tenant ids.TenantID, types ...string) []audit.Event {
+	tb.Helper()
+	events := make([]audit.Event, 0, len(types))
+	for _, typ := range types {
+		events = append(events, storetest.Event(tb, tenant, typ))
+	}
+	storetest.Append(tb, env.DB, store.NewAppender(nil), events...)
+	return events
 }
 
 // New returns an Auditor on env's database with a local in-memory KMS and a
@@ -63,7 +109,8 @@ func New(tb testing.TB, env *dbtest.Env, register func(*audit.Registry) error) *
 	if err != nil {
 		tb.Fatal(err)
 	}
-	sp, err := audit.OpenSpool(audit.SpoolConfig{Dir: tb.TempDir()}, discard{}, nil)
+	pub := &capture{}
+	sp, err := audit.OpenSpool(audit.SpoolConfig{Dir: tb.TempDir()}, pub, nil)
 	if err != nil {
 		tb.Fatal(err)
 	}
@@ -83,7 +130,7 @@ func New(tb testing.TB, env *dbtest.Env, register func(*audit.Registry) error) *
 	if err != nil {
 		tb.Fatal(err)
 	}
-	return &Stack{Auditor: a, Registry: reg, Keys: keys}
+	return &Stack{Auditor: a, Registry: reg, Keys: keys, Spool: sp, pub: pub}
 }
 
 // DataKey reads the data key with the given ID in the tenant's scope, as a

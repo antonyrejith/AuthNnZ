@@ -45,6 +45,10 @@ type ResumeTenantRes interface {
 	resumeTenantRes()
 }
 
+type SetPlatformSettingRes interface {
+	setPlatformSettingRes()
+}
+
 type SuspendTenantRes interface {
 	suspendTenantRes()
 }

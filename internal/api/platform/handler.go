@@ -2,10 +2,12 @@ package platform
 
 import (
 	"context"
-	"strconv"
+	"encoding/json"
 	"strings"
 
+	"github.com/antonyrejith/portun/internal/api/apimw"
 	"github.com/antonyrejith/portun/internal/api/platformgen"
+	"github.com/antonyrejith/portun/internal/modules/config"
 	"github.com/antonyrejith/portun/internal/modules/tenancy"
 	"github.com/antonyrejith/portun/internal/platform/db/page"
 	"github.com/antonyrejith/portun/internal/platform/errs"
@@ -26,9 +28,10 @@ func (security) HandleOperatorToken(ctx context.Context, _ platformgen.Operation
 	return ctx, nil
 }
 
-// handler implements platformgen.Handler with the tenancy facade.
+// handler implements platformgen.Handler with the tenancy and config facades.
 type handler struct {
 	tenancy *tenancy.Module
+	config  *config.Module
 }
 
 var _ platformgen.Handler = (*handler)(nil)
@@ -231,37 +234,30 @@ func (h *handler) RemoveHost(ctx context.Context, params platformgen.RemoveHostP
 	return &platformgen.RemoveHostNoContent{}, nil
 }
 
+func (h *handler) SetPlatformSetting(ctx context.Context, req *platformgen.SetPlatformSettingRequest, params platformgen.SetPlatformSettingParams) (platformgen.SetPlatformSettingRes, error) {
+	policy := config.Policy(req.Policy)
+	if err := h.config.SetPlatformSetting(ctx, string(params.Key), json.RawMessage(req.Value), policy); err != nil {
+		// The module names the inputs "key", "value" and "policy"; the key is a path parameter here.
+		return nil, apimw.RemapFields(err, func(pointer string) string { //nolint:wrapcheck // *errs.Error rendered by the error handler
+			if pointer == "/key" {
+				return "/path/key"
+			}
+			return pointer
+		})
+	}
+	return &platformgen.PlatformSetting{Key: params.Key, Value: req.Value, Policy: req.Policy}, nil
+}
+
 // changeReason returns the Change-Reason that the API middleware recorded in
 // the request scope (trimmed and checked).
-func changeReason(ctx context.Context) string {
-	req, _ := scope.RequestFrom(ctx)
-	return req.ChangeReason
-}
+func changeReason(ctx context.Context) string { return apimw.ChangeReason(ctx) }
 
 // etag is the strong validator of a version.
-func etag(version int64) string { return `"` + strconv.FormatInt(version, 10) + `"` }
+func etag(version int64) string { return apimw.ETag(version) }
 
-// parseIfMatch returns the version named by an If-Match header: one strong
-// validator, a quoted decimal such as "3". Weak validators, lists and "*" are
-// rejected, as is every other form: the only ETags this API issues are quoted
-// versions.
-func parseIfMatch(v string) (int64, error) {
-	bad := errs.New(errs.CodePreconditionFailed, `If-Match must be the current ETag of the resource, a quoted version such as "3".`)
-	if len(v) < 3 || v[0] != '"' || v[len(v)-1] != '"' {
-		return 0, bad
-	}
-	digits := v[1 : len(v)-1]
-	for i := range len(digits) {
-		if digits[i] < '0' || digits[i] > '9' {
-			return 0, bad
-		}
-	}
-	n, err := strconv.ParseInt(digits, 10, 64)
-	if err != nil || n < 1 {
-		return 0, bad
-	}
-	return n, nil
-}
+// parseIfMatch returns the version named by an If-Match header (see
+// apimw.ParseIfMatch).
+func parseIfMatch(v string) (int64, error) { return apimw.ParseIfMatch(v) } //nolint:wrapcheck // already an *errs.Error
 
 // tenantAndVersion parses the tenant path parameter and If-Match.
 func tenantAndVersion(tenant platformgen.TenantId, ifMatch string) (ids.TenantID, int64, error) {
@@ -276,16 +272,8 @@ func tenantAndVersion(tenant platformgen.TenantId, ifMatch string) (ids.TenantID
 	return id, version, nil
 }
 
-// parseID parses a TypeID that already matched the specification's pattern
-// (which cannot check that the suffix decodes).
-func parseID[K ids.Kind](pointer, s string) (ids.ID[K], error) {
-	id, err := ids.Parse[K](s)
-	if err != nil {
-		return id, errs.New(errs.CodeValidationFailed, "The request contains invalid fields.").
-			WithFields(errs.FieldError{Pointer: pointer, Code: "invalid_format", Detail: "not a valid identifier"})
-	}
-	return id, nil
-}
+// parseID parses a TypeID that already matched the specification's pattern.
+func parseID[K ids.Kind](pointer, s string) (ids.ID[K], error) { return apimw.ParseID[K](pointer, s) }
 
 func optPartnerID(id ids.PartnerID) platformgen.OptPartnerId {
 	if id.IsZero() {

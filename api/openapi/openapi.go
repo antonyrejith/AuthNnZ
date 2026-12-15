@@ -10,3 +10,8 @@ import _ "embed"
 //
 //go:embed platform/openapi.yaml
 var Platform []byte
+
+// Management is the Management API specification (api/openapi/management/openapi.yaml).
+//
+//go:embed management/openapi.yaml
+var Management []byte

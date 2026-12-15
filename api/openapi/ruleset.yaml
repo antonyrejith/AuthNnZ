@@ -11,6 +11,9 @@ rules:
   camel-case-properties: off
   # Contact and license are filled in; examples are not required for every schema.
   oas3-missing-example: off
+  # Custom methods are spelled "/resource:verb" (ADR-0009), which the rule
+  # reads as a segment that is not kebab-case.
+  paths-kebab-case: off
 
   portun-operation-id:
     description: Every operation has an operationId.

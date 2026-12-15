@@ -37,7 +37,7 @@ INTEGRATION_ENV := TESTCONTAINERS_RYUK_DISABLED=true
 COVER_MIN := 80
 COVER_STRICT_MIN := 90
 COVER_STRICT := internal/platform/crypto,internal/platform/kms,internal/platform/db,internal/platform/secret
-COVER_EXCLUDE := internal/platform/db/dbtest,internal/platform/kms/kmstest,internal/modules/audit/internal/store/storetest,internal/modules/audit/internal/checkpoint/tsatest,internal/modules/audit/audittest,internal/modules/tenancy/tenancytest,internal/modules/config/configtest,internal/api/platformgen
+COVER_EXCLUDE := internal/platform/db/dbtest,internal/platform/kms/kmstest,internal/modules/audit/internal/store/storetest,internal/modules/audit/internal/checkpoint/tsatest,internal/modules/audit/audittest,internal/modules/tenancy/tenancytest,internal/modules/config/configtest,internal/api/platformgen,internal/api/mgmtgen
 
 GATES := pincheck lint build test test-integration tidy-check vuln secrets cover-check generate-check
 
@@ -78,6 +78,7 @@ api-lint: tools ## Lint OpenAPI specs (vacuum, Portun ruleset)
 
 api-diff: tools ## Fail on breaking API changes against the committed baseline (oasdiff)
 	$(BIN)/oasdiff breaking --fail-on ERR api/openapi/baseline/platform.yaml api/openapi/platform/openapi.yaml
+	$(BIN)/oasdiff breaking --fail-on ERR api/openapi/baseline/management.yaml api/openapi/management/openapi.yaml
 
 fmt: tools ## Format code
 	$(BIN)/golangci-lint fmt ./...

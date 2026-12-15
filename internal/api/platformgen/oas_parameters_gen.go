@@ -2665,6 +2665,228 @@ func decodeResumeTenantParams(args [1]string, argsEscaped bool, r *http.Request)
 	return params, nil
 }
 
+// SetPlatformSettingParams is parameters of setPlatformSetting operation.
+type SetPlatformSettingParams struct {
+	// The setting key (dotted lowercase).
+	Key SettingKey
+	// Why the change is made (recorded in the audit record; at most 500 characters).
+	ChangeReason string
+	// The change ticket that authorizes the change (at most 100 characters).
+	ChangeTicket OptString `json:",omitempty,omitzero"`
+}
+
+func unpackSetPlatformSettingParams(packed middleware.Parameters) (params SetPlatformSettingParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "key",
+			In:   "path",
+		}
+		params.Key = packed[key].(SettingKey)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "Change-Reason",
+			In:   "header",
+		}
+		params.ChangeReason = packed[key].(string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "Change-Ticket",
+			In:   "header",
+		}
+		if v, ok := packed[key]; ok {
+			params.ChangeTicket = v.(OptString)
+		}
+	}
+	return params
+}
+
+func decodeSetPlatformSettingParams(args [1]string, argsEscaped bool, r *http.Request) (params SetPlatformSettingParams, _ error) {
+	h := uri.NewHeaderDecoder(r.Header)
+	// Decode path: key.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "key",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				var paramsDotKeyVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotKeyVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.Key = SettingKey(paramsDotKeyVal)
+				return nil
+			}(); err != nil {
+				return err
+			}
+			if err := func() error {
+				if err := params.Key.Validate(); err != nil {
+					return err
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "key",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode header: Change-Reason.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "Change-Reason",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToString(val)
+				if err != nil {
+					return err
+				}
+
+				params.ChangeReason = c
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if err := (validate.String{
+					MinLength:     1,
+					MinLengthSet:  true,
+					MaxLength:     500,
+					MaxLengthSet:  true,
+					Email:         false,
+					Hostname:      false,
+					Regex:         nil,
+					MinNumeric:    0,
+					MinNumericSet: false,
+					MaxNumeric:    0,
+					MaxNumericSet: false,
+				}).Validate(string(params.ChangeReason)); err != nil {
+					return errors.Wrap(err, "string")
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "Change-Reason",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	// Decode header: Change-Ticket.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "Change-Ticket",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				var paramsDotChangeTicketVal string
+				if err := func() error {
+					val, err := d.DecodeValue()
+					if err != nil {
+						return err
+					}
+
+					c, err := conv.ToString(val)
+					if err != nil {
+						return err
+					}
+
+					paramsDotChangeTicketVal = c
+					return nil
+				}(); err != nil {
+					return err
+				}
+				params.ChangeTicket.SetTo(paramsDotChangeTicketVal)
+				return nil
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if value, ok := params.ChangeTicket.Get(); ok {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     100,
+							MaxLengthSet:  true,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(value)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						return err
+					}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "Change-Ticket",
+			In:   "header",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
 // SuspendTenantParams is parameters of suspendTenant operation.
 type SuspendTenantParams struct {
 	// The tenant.

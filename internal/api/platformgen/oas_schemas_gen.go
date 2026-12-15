@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/go-faster/errors"
+	"github.com/go-faster/jx"
 )
 
 type AddHostBadRequest Problem
@@ -1098,6 +1099,47 @@ func (s *PartnerStatus) UnmarshalText(data []byte) error {
 	}
 }
 
+// The platform's value and policy of a setting.
+// Ref: #/components/schemas/PlatformSetting
+type PlatformSetting struct {
+	Key SettingKey `json:"key"`
+	// The platform's value. Any JSON value.
+	Value  jx.Raw        `json:"value"`
+	Policy SettingPolicy `json:"policy"`
+}
+
+// GetKey returns the value of Key.
+func (s *PlatformSetting) GetKey() SettingKey {
+	return s.Key
+}
+
+// GetValue returns the value of Value.
+func (s *PlatformSetting) GetValue() jx.Raw {
+	return s.Value
+}
+
+// GetPolicy returns the value of Policy.
+func (s *PlatformSetting) GetPolicy() SettingPolicy {
+	return s.Policy
+}
+
+// SetKey sets the value of Key.
+func (s *PlatformSetting) SetKey(val SettingKey) {
+	s.Key = val
+}
+
+// SetValue sets the value of Value.
+func (s *PlatformSetting) SetValue(val jx.Raw) {
+	s.Value = val
+}
+
+// SetPolicy sets the value of Policy.
+func (s *PlatformSetting) SetPolicy(val SettingPolicy) {
+	s.Policy = val
+}
+
+func (*PlatformSetting) setPlatformSettingRes() {}
+
 // An RFC 9457 problem details document.
 // Ref: #/components/schemas/Problem
 type Problem struct {
@@ -1263,6 +1305,109 @@ func (*ResumeTenantUnauthorized) resumeTenantRes() {}
 type ResumeTenantUnprocessableEntity Problem
 
 func (*ResumeTenantUnprocessableEntity) resumeTenantRes() {}
+
+type SetPlatformSettingBadRequest Problem
+
+func (*SetPlatformSettingBadRequest) setPlatformSettingRes() {}
+
+type SetPlatformSettingForbidden Problem
+
+func (*SetPlatformSettingForbidden) setPlatformSettingRes() {}
+
+// The input of setPlatformSetting.
+// Ref: #/components/schemas/SetPlatformSettingRequest
+type SetPlatformSettingRequest struct {
+	// The platform's value; any JSON value that satisfies the setting's schema.
+	Value  jx.Raw        `json:"value"`
+	Policy SettingPolicy `json:"policy"`
+}
+
+// GetValue returns the value of Value.
+func (s *SetPlatformSettingRequest) GetValue() jx.Raw {
+	return s.Value
+}
+
+// GetPolicy returns the value of Policy.
+func (s *SetPlatformSettingRequest) GetPolicy() SettingPolicy {
+	return s.Policy
+}
+
+// SetValue sets the value of Value.
+func (s *SetPlatformSettingRequest) SetValue(val jx.Raw) {
+	s.Value = val
+}
+
+// SetPolicy sets the value of Policy.
+func (s *SetPlatformSettingRequest) SetPolicy(val SettingPolicy) {
+	s.Policy = val
+}
+
+type SetPlatformSettingUnauthorized Problem
+
+func (*SetPlatformSettingUnauthorized) setPlatformSettingRes() {}
+
+type SetPlatformSettingUnprocessableEntity Problem
+
+func (*SetPlatformSettingUnprocessableEntity) setPlatformSettingRes() {}
+
+type SettingKey string
+
+// The override policy of a setting.
+// Ref: #/components/schemas/SettingPolicy
+type SettingPolicy string
+
+const (
+	SettingPolicyOverridable SettingPolicy = "overridable"
+	SettingPolicyBounded     SettingPolicy = "bounded"
+	SettingPolicyAdditive    SettingPolicy = "additive"
+	SettingPolicyLocked      SettingPolicy = "locked"
+)
+
+// AllValues returns all SettingPolicy values.
+func (SettingPolicy) AllValues() []SettingPolicy {
+	return []SettingPolicy{
+		SettingPolicyOverridable,
+		SettingPolicyBounded,
+		SettingPolicyAdditive,
+		SettingPolicyLocked,
+	}
+}
+
+// MarshalText implements encoding.TextMarshaler.
+func (s SettingPolicy) MarshalText() ([]byte, error) {
+	switch s {
+	case SettingPolicyOverridable:
+		return []byte(s), nil
+	case SettingPolicyBounded:
+		return []byte(s), nil
+	case SettingPolicyAdditive:
+		return []byte(s), nil
+	case SettingPolicyLocked:
+		return []byte(s), nil
+	default:
+		return nil, errors.Errorf("invalid value: %q", s)
+	}
+}
+
+// UnmarshalText implements encoding.TextUnmarshaler.
+func (s *SettingPolicy) UnmarshalText(data []byte) error {
+	switch SettingPolicy(data) {
+	case SettingPolicyOverridable:
+		*s = SettingPolicyOverridable
+		return nil
+	case SettingPolicyBounded:
+		*s = SettingPolicyBounded
+		return nil
+	case SettingPolicyAdditive:
+		*s = SettingPolicyAdditive
+		return nil
+	case SettingPolicyLocked:
+		*s = SettingPolicyLocked
+		return nil
+	default:
+		return errors.Errorf("invalid value: %q", data)
+	}
+}
 
 type SuspendTenantBadRequest Problem
 
