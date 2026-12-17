@@ -4,12 +4,15 @@ package migrate_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/antonyrejith/portun/internal/platform/db/dbtest"
 	"github.com/antonyrejith/portun/internal/platform/db/migrate"
@@ -70,5 +73,38 @@ func TestUpLogsAppliedMigrationsOnly(t *testing.T) {
 	}
 	if buf.Len() != 0 {
 		t.Errorf("second run logged: %s", buf.String())
+	}
+}
+
+// TestEnsureRolesConcurrentDatabases: EnsureRoles calls on different
+// databases of one cluster touch the same cluster-wide role at once; all
+// succeed (the lock is per database, so the retry on "tuple concurrently
+// updated" carries this).
+//
+// Covers: SEC-09
+func TestEnsureRolesConcurrentDatabases(t *testing.T) {
+	t.Parallel()
+	envA, envB := dbtest.New(t), dbtest.New(t)
+	admin := connect(t, envA.AdminURL)
+	for i := range 20 {
+		role := "t_conc_" + uuid.NewString()[:8]
+		t.Cleanup(func() {
+			_, _ = admin.Exec(context.Background(), `DROP ROLE IF EXISTS `+pgx.Identifier{role}.Sanitize())
+		})
+		var wg sync.WaitGroup
+		errsOut := make([]error, 2)
+		for j, url := range []secret.String{envA.AdminURL, envB.AdminURL} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errsOut[j] = migrate.EnsureLoginRole(t.Context(), url, role, i%2 == 0, secret.NewString("concurrent-password-01"))
+			}()
+		}
+		wg.Wait()
+		for _, err := range errsOut {
+			if err != nil {
+				t.Fatalf("round %d: %v", i, err)
+			}
+		}
 	}
 }

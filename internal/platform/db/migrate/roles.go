@@ -7,10 +7,13 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
+	"errors"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/antonyrejith/portun/internal/platform/db"
 	"github.com/antonyrejith/portun/internal/platform/errs"
@@ -20,9 +23,17 @@ import (
 // MinPasswordLength is the shortest role password EnsureRoles accepts.
 const MinPasswordLength = 16
 
-// rolesLockID serializes EnsureRoles callers on one database
-// ("portunrl" as a big-endian int64).
-const rolesLockID int64 = 0x706f7274756e726c
+// rolesLockSQL takes the advisory lock that serializes EnsureRoles callers.
+// It uses one fixed key in every database. PostgreSQL advisory locks are
+// scoped to a database while roles are cluster-wide, so callers on different
+// databases of one cluster are not serialized by it; the retry on "tuple
+// concurrently updated" (ensureRolesAttempts) covers that case.
+const rolesLockSQL = "SELECT pg_advisory_xact_lock(hashtext('portun.ensure_roles'))"
+
+// ensureRolesAttempts is how often the whole bootstrap runs when another
+// session changes the same cluster-wide role concurrently (SQLSTATE XX000,
+// "tuple concurrently updated").
+const ensureRolesAttempts = 5
 
 // SCRAM-SHA-256 parameters, as PostgreSQL uses them by default.
 const (
@@ -78,8 +89,37 @@ func ensureRoles(ctx context.Context, ownerURL secret.String, specs []roleSpec) 
 		return errs.Wrap(errs.CodeUnavailable, err, "migrate: connect to the database")
 	}
 	defer closeConn(ctx, conn)
-	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", rolesLockID); err != nil {
+	for attempt := 1; ; attempt++ {
+		err = ensureRolesTx(ctx, conn, specs, statements)
+		if err == nil {
+			return nil
+		}
+		if attempt >= ensureRolesAttempts || !isConcurrentRoleUpdate(err) {
+			return wrap(err, "migrate: ensure roles")
+		}
+		select {
+		case <-ctx.Done():
+			return wrap(ctx.Err(), "migrate: ensure roles")
+		case <-time.After(time.Duration(attempt) * 25 * time.Millisecond):
+		}
+	}
+}
+
+// isConcurrentRoleUpdate reports the errors that concurrent changes to one
+// cluster-wide role cause: PostgreSQL's "tuple concurrently updated" (XX000)
+// and, when two callers both create a missing role, "role already exists"
+// (42710) or a unique violation on the role name (23505). A retry sees the role and alters it.
+func isConcurrentRoleUpdate(err error) bool {
+	var pe *pgconn.PgError
+	if !errors.As(err, &pe) {
+		return false
+	}
+	return (pe.Code == "XX000" && strings.Contains(pe.Message, "tuple concurrently updated")) || pe.Code == "42710" || pe.Code == "23505"
+}
+
+func ensureRolesTx(ctx context.Context, conn *pgx.Conn, specs []roleSpec, statements []func(exists bool) string) error {
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, rolesLockSQL); err != nil {
 			return wrap(err, "migrate: take the role lock")
 		}
 		for i, s := range specs {
@@ -96,10 +136,6 @@ func ensureRoles(ctx context.Context, ownerURL secret.String, specs []roleSpec) 
 		}
 		return nil
 	})
-	if err != nil {
-		return wrap(err, "migrate: ensure roles")
-	}
-	return nil
 }
 
 // resetRoleQuery lists the statements that remove the role-level settings

@@ -98,7 +98,7 @@ func TestDecoder(t *testing.T) {
 			name: "excluded and bookkeeping tables ignored",
 			msgs: []pglogrepl.Message{
 				&pglogrepl.InsertMessage{RelationID: 3, Tuple: text("k", "v")},
-				&pglogrepl.InsertMessage{RelationID: 5, Tuple: text("s", "key-1", "h")}, // the API idempotency cache
+				&pglogrepl.InsertMessage{RelationID: 5, Tuple: text("s", "key-1", "h")},  // the API idempotency cache
 				&pglogrepl.InsertMessage{RelationID: 6, Tuple: text("local:kek", "now")}, // pending KMS destroys
 				&pglogrepl.DeleteMessage{RelationID: 6, OldTuple: text("local:kek", "now")},
 				&pglogrepl.UpdateMessage{RelationID: 2, NewTuple: text("t1", "o1", "AUDIT", "s", "{}")},
