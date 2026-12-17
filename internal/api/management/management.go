@@ -125,7 +125,7 @@ func New(d Deps) (http.Handler, error) {
 	return httpx.Chain(http.Handler(srv),
 		d.Tenancy.Middleware(),
 		auth.Middleware(),
-		d.Idempotency.Middleware(tenantScope),
+		d.Idempotency.Middleware(tenantScope, idempotency.WithGate(apimw.IdempotencyGate(ops, authz))),
 	), nil
 }
 

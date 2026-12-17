@@ -125,3 +125,33 @@ func changeValue(h http.Header, name string, maxLen int) (string, *errs.FieldErr
 	}
 	return v, nil
 }
+
+// auditAccessEvents are the audit-of-audit events; their operations always
+// run, so every access is recorded.
+var auditAccessEvents = map[string]bool{ //nolint:gochecknoglobals // constant set
+	"audit.searched": true, "audit.viewed": true, "audit.exported": true, "audit.verified": true,
+}
+
+// IdempotencyGate returns the gate for the idempotency middleware (its
+// WithGate option). For a request whose operation is known it checks the
+// authentication and the operation's x-required-permission with authz before
+// any stored response can be replayed (403 permission_denied otherwise), and
+// it excludes the audit-access operations (audit.searched, audit.viewed,
+// audit.exported, audit.verified) from idempotency so every call runs and is
+// audited. A request that matches no operation is not made idempotent.
+func IdempotencyGate(ops Operations, authz Authorizer) func(*http.Request) (bool, error) {
+	return func(r *http.Request) (bool, error) {
+		info, ok := ops.Match(r.Method, r.URL.Path)
+		if !ok {
+			return true, nil
+		}
+		actor, ok := scope.ActorFrom(r.Context())
+		if !ok {
+			return false, errUnauthenticated()
+		}
+		if !authz.Allowed(r.Context(), actor, info.Permission) {
+			return false, errs.New(errs.CodePermissionDenied, "You are not allowed to perform this operation.")
+		}
+		return auditAccessEvents[info.AuditEvent], nil
+	}
+}

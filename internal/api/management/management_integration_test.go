@@ -1034,6 +1034,48 @@ func TestManagementIdempotency(t *testing.T) {
 	wantProblem(t, a.call(t, sa.host, http.MethodPost, objectsPath(sa.prod()), createDraftBody("other", flowSpec("Other", "true")), "Idempotency-Key", "k-1"), http.StatusUnprocessableEntity, errs.CodeValidationFailed, "/headers/Idempotency-Key")
 }
 
+// denyExport allows everything but exporting the audit trail.
+type denyExport struct{}
+
+func (denyExport) Allowed(_ context.Context, _ scope.Actor, permission string) bool {
+	return permission != "management.audit.export"
+}
+
+// TestManagementIdempotencyAuditAccess: audit-access operations are never
+// replayed: each call runs and records audit.exported.
+//
+// Covers: GOV-16, SEC-09
+func TestManagementIdempotencyAuditAccess(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t, nil)
+	s := a.newSite(t)
+	for range 2 {
+		res := a.call(t, s.host, http.MethodPost, "/v1/audit:export", `{}`, "Idempotency-Key", "exp-1")
+		wantStatus(t, res, http.StatusOK)
+		if res.header.Get("Idempotent-Replayed") != "" {
+			t.Fatalf("export was replayed: %v", res.header)
+		}
+	}
+	if n := len(a.spooled(t, audit.TypeAuditExported, s.tenant.ID)); n != 2 {
+		t.Fatalf("%d audit.exported events, want 2", n)
+	}
+}
+
+// TestManagementIdempotencyAuthorization: a replay is authorized first; a
+// caller without the permission gets 403 and never the stored body.
+//
+// Covers: GOV-16, SEC-09
+func TestManagementIdempotencyAuthorization(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t, denyExport{})
+	s := a.newSite(t)
+	body := createDraftBody("login", flowSpec("Login", "true"))
+	wantStatus(t, a.call(t, s.host, http.MethodPost, objectsPath(s.prod()), body, "Idempotency-Key", "auth-1"), http.StatusCreated)
+	// The same key on the export (denied): 403, not the stored response.
+	wantProblem(t, a.call(t, s.host, http.MethodPost, "/v1/audit:export", `{}`, "Idempotency-Key", "auth-1"), http.StatusForbidden, errs.CodePermissionDenied)
+	wantProblem(t, a.call(t, s.host, http.MethodPost, "/v1/audit:export", `{}`, "Idempotency-Key", "auth-2"), http.StatusForbidden, errs.CodePermissionDenied)
+}
+
 // TestManagementExportAbort: an export that fails after its first bytes were
 // sent aborts the connection; it is not a complete response.
 //

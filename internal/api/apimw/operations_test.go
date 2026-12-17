@@ -106,3 +106,19 @@ func TestParseOperationsRejects(t *testing.T) {
 		t.Fatal("Info found an operation that does not exist")
 	}
 }
+
+// TestOperationsMatch: request paths resolve to their operation, including
+// templates whose parameter is followed by a literal (":suspend").
+//
+// Covers: SEC-09
+func TestOperationsMatch(t *testing.T) {
+	t.Parallel()
+	ops := mustOps(t)
+	info, ok := ops.Match("POST", "/platform/v1/tenants/ten_x:suspend")
+	if !ok || !strings.HasSuffix(info.PathTemplate, "{tenant_id}:suspend") {
+		t.Fatalf("suspend: %+v %v", info, ok)
+	}
+	if _, ok := ops.Match("POST", "/platform/v1/nope"); ok {
+		t.Fatal("unknown path matched")
+	}
+}

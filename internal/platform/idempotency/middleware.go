@@ -29,18 +29,56 @@ func PlatformScope(*http.Request) uuid.UUID { return uuid.Nil }
 // replayed.
 var unstoredHeaders = []string{httpx.HeaderRequestID, HeaderReplayed, "Date", "Traceparent", "Tracestate"} //nolint:gochecknoglobals // constant list
 
+// Gate decides, before any stored response is served or any key is claimed,
+// whether the request takes part in idempotency. It returns bypass=true to
+// run the request normally (no key is claimed or replayed) or an error to
+// reject it (for example 403 when the caller lacks the permission): a replay
+// must never skip authorization.
+type Gate func(r *http.Request) (bypass bool, err error)
+
+// Option configures Middleware.
+type Option func(*options)
+
+type options struct{ gate Gate }
+
+// WithGate sets the Gate consulted for every keyed POST request.
+func WithGate(g Gate) Option { return func(o *options) { o.gate = g } }
+
 // Middleware makes POST requests with an Idempotency-Key header idempotent
 // (see the package documentation). Other requests, and POST requests without
 // the header, pass through. scopeOf returns the scope of the request's keys
 // (PlatformScope for platform APIs); it must be derived from the
 // authenticated caller or tenant, so run the middleware after authentication.
-func (s *Store) Middleware(scopeOf func(*http.Request) uuid.UUID) httpx.Middleware {
+//
+// The request hash includes the authenticated actor, so a key used by one
+// actor is a mismatch for another and never replays to it. A Gate (see
+// WithGate) runs before the key is looked up: it authorizes the operation, so
+// a replay never bypasses the permission check, and it excludes operations
+// that must run every time. The API gate excludes the audit-access
+// operations (audit.searched, audit.viewed, audit.exported, audit.verified)
+// so each call executes and is audited, with no stored body served.
+func (s *Store) Middleware(scopeOf func(*http.Request) uuid.UUID, opts ...Option) httpx.Middleware {
+	var o options
+	for _, opt := range opts {
+		opt(&o)
+	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			values := r.Header.Values(HeaderKey)
 			if r.Method != http.MethodPost || len(values) == 0 {
 				next.ServeHTTP(w, r)
 				return
+			}
+			if o.gate != nil {
+				bypass, err := o.gate(r)
+				if err != nil {
+					httpx.WriteProblem(w, r, err)
+					return
+				}
+				if bypass {
+					next.ServeHTTP(w, r)
+					return
+				}
 			}
 			key, err := validKey(values)
 			if err != nil {

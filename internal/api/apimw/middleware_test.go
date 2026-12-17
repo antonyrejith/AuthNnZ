@@ -155,3 +155,44 @@ func TestMiddlewareSetsRouteLabel(t *testing.T) {
 		t.Fatalf("route = %q", route)
 	}
 }
+
+// TestIdempotencyGate: the gate authorizes before any replay and excludes
+// audit-access operations.
+//
+// Covers: GOV-16, SEC-09
+func TestIdempotencyGate(t *testing.T) {
+	t.Parallel()
+	mgmt, err := apimw.ParseOperations(openapi.Management)
+	if err != nil {
+		t.Fatal(err)
+	}
+	op := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op"}
+	req := func(method, path string, actor *scope.Actor) *http.Request {
+		r := httptest.NewRequestWithContext(t.Context(), method, path, nil)
+		if actor != nil {
+			r = r.WithContext(scope.WithActor(r.Context(), *actor))
+		}
+		return r
+	}
+	tests := []struct {
+		name       string
+		authz      apimw.Authorizer
+		r          *http.Request
+		wantBypass bool
+		wantCode   errs.Code
+	}{
+		{"export is excluded", apimw.OperatorAuthorizer{}, req(http.MethodPost, "/v1/audit:export", &op), true, ""},
+		{"export denied", denyAll{}, req(http.MethodPost, "/v1/audit:export", &op), false, errs.CodePermissionDenied},
+		{"no actor", apimw.OperatorAuthorizer{}, req(http.MethodPost, "/v1/audit:export", nil), false, errs.CodeUnauthenticated},
+		{"unknown route is not idempotent", apimw.OperatorAuthorizer{}, req(http.MethodPost, "/v1/nope", &op), true, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			bypass, err := apimw.IdempotencyGate(mgmt, tc.authz)(tc.r)
+			if bypass != tc.wantBypass || (errs.CodeOf(err) != tc.wantCode && !(err == nil && tc.wantCode == "")) {
+				t.Fatalf("bypass=%v err=%v, want bypass=%v code=%q", bypass, err, tc.wantBypass, tc.wantCode)
+			}
+		})
+	}
+}

@@ -25,6 +25,7 @@ import (
 	"github.com/antonyrejith/portun/internal/platform/errs"
 	"github.com/antonyrejith/portun/internal/platform/httpx"
 	"github.com/antonyrejith/portun/internal/platform/idempotency"
+	"github.com/antonyrejith/portun/internal/platform/scope"
 )
 
 func TestMain(m *testing.M) {
@@ -437,5 +438,72 @@ func TestBodyTooLarge(t *testing.T) {
 	rec := post(srv, "/a", "k", strings.Repeat("x", 100))
 	if rec.Code != http.StatusRequestEntityTooLarge || h.calls.Load() != 0 || f.rows(t) != 0 {
 		t.Fatalf("%d calls %d rows %d", rec.Code, h.calls.Load(), f.rows(t))
+	}
+}
+
+func postAs(h http.Handler, actor scope.Actor, key, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequestWithContext(scope.WithActor(context.Background(), actor), http.MethodPost, "/x", strings.NewReader(body))
+	r.Header.Set(idempotency.HeaderKey, key)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, r)
+	return rec
+}
+
+// TestReplayIsPerActor: the same key and body from a second actor on the same
+// scope is not replayed to it.
+//
+// Covers: GOV-16, SEC-09
+func TestReplayIsPerActor(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, idempotency.Config{})
+	h := &counting{}
+	srv := f.store.Middleware(idempotency.PlatformScope)(h)
+	a := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-a"}
+	b := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-b"}
+	if rec := postAs(srv, a, "k", "{}"); rec.Code != http.StatusCreated {
+		t.Fatalf("first: %d", rec.Code)
+	}
+	if rec := postAs(srv, a, "k", "{}"); rec.Header().Get(idempotency.HeaderReplayed) != "true" {
+		t.Fatalf("the same actor was not replayed: %d", rec.Code)
+	}
+	rec := postAs(srv, b, "k", "{}")
+	if rec.Header().Get(idempotency.HeaderReplayed) != "" || rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("another actor: %d replayed=%q %s", rec.Code, rec.Header().Get(idempotency.HeaderReplayed), rec.Body)
+	}
+	if h.calls.Load() != 1 {
+		t.Fatalf("handler ran %d times, want 1", h.calls.Load())
+	}
+}
+
+// TestGate: a gate error rejects the request even when a stored response
+// exists, and a bypass runs the handler every time without storing it.
+//
+// Covers: GOV-16, SEC-09
+func TestGate(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, idempotency.Config{})
+	h := &counting{}
+	var deny, bypass atomic.Bool
+	gate := func(*http.Request) (bool, error) {
+		if deny.Load() {
+			return false, errs.New(errs.CodePermissionDenied, "no")
+		}
+		return bypass.Load(), nil
+	}
+	srv := f.store.Middleware(idempotency.PlatformScope, idempotency.WithGate(gate))(h)
+	if rec := post(srv, "/x", "k1", "{}"); rec.Code != http.StatusCreated {
+		t.Fatalf("first: %d", rec.Code)
+	}
+	deny.Store(true)
+	rec := post(srv, "/x", "k1", "{}")
+	if rec.Code != http.StatusForbidden || rec.Header().Get(idempotency.HeaderReplayed) != "" {
+		t.Fatalf("denied replay: %d %s", rec.Code, rec.Body)
+	}
+	deny.Store(false)
+	bypass.Store(true)
+	post(srv, "/x", "k2", "{}")
+	rec = post(srv, "/x", "k2", "{}")
+	if rec.Header().Get(idempotency.HeaderReplayed) != "" || h.calls.Load() != 3 {
+		t.Fatalf("bypass: replayed=%q calls=%d, want 3 runs", rec.Header().Get(idempotency.HeaderReplayed), h.calls.Load())
 	}
 }

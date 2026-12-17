@@ -91,6 +91,6 @@ func New(d Deps) (http.Handler, error) {
 	}
 	return httpx.Chain(http.Handler(srv),
 		auth.Middleware(),
-		d.Idempotency.Middleware(idempotency.PlatformScope),
+		d.Idempotency.Middleware(idempotency.PlatformScope, idempotency.WithGate(apimw.IdempotencyGate(ops, authz))),
 	), nil
 }

@@ -2,6 +2,7 @@ package idempotency
 
 import (
 	"context"
+	"github.com/antonyrejith/portun/internal/platform/scope"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -69,6 +70,24 @@ func TestRequestHash(t *testing.T) {
 		if other == base {
 			t.Errorf("a different %s has the same hash", name)
 		}
+	}
+}
+
+// TestRequestHashActor: the actor is part of the hash.
+//
+// Covers: GOV-16, SEC-09
+func TestRequestHashActor(t *testing.T) {
+	t.Parallel()
+	hash := func(actor scope.Actor) string {
+		r := httptest.NewRequestWithContext(scope.WithActor(context.Background(), actor), http.MethodPost, "/a", strings.NewReader("b"))
+		return requestHash(r, []byte("b"))
+	}
+	a := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-1"}
+	if hash(a) != hash(a) {
+		t.Fatal("the hash is not deterministic")
+	}
+	if hash(a) == hash(scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-2"}) {
+		t.Fatal("two actors have the same hash")
 	}
 }
 

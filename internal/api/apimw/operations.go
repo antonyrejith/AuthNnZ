@@ -50,13 +50,51 @@ type OperationInfo struct {
 
 // Operations is the table of a specification's operations by operationId.
 type Operations struct {
-	byID map[string]OperationInfo
+	byID     map[string]OperationInfo
+	matchers []matcher
 }
 
 // Info returns the operation with the given operationId.
 func (o Operations) Info(operationID string) (OperationInfo, bool) {
 	info, ok := o.byID[operationID]
 	return info, ok
+}
+
+// Match returns the operation that serves the method and request path, or
+// false. The most specific template (most literal characters) wins.
+func (o Operations) Match(method, path string) (OperationInfo, bool) {
+	var best OperationInfo
+	bestLiteral, found := -1, false
+	for _, m := range o.matchers {
+		if m.info.Method == method && m.re.MatchString(path) && m.literal > bestLiteral {
+			best, bestLiteral, found = m.info, m.literal, true
+		}
+	}
+	return best, found
+}
+
+var templateParam = regexp.MustCompile(`\{[^}/]+\}`)
+
+// matcher matches request paths against one path template.
+type matcher struct {
+	info    OperationInfo
+	re      *regexp.Regexp
+	literal int
+}
+
+func newMatcher(info OperationInfo) (matcher, error) {
+	parts := templateParam.Split(info.PathTemplate, -1)
+	quoted := make([]string, len(parts))
+	literal := 0
+	for i, p := range parts {
+		quoted[i] = regexp.QuoteMeta(p)
+		literal += len(p)
+	}
+	re, err := regexp.Compile("^" + strings.Join(quoted, "[^/]+") + "$")
+	if err != nil {
+		return matcher{}, errs.Wrap(errs.CodeInternal, err, "api: compile the path template "+info.PathTemplate)
+	}
+	return matcher{info: info, re: re, literal: literal}, nil
 }
 
 // All returns every operation, ordered by operationId.
@@ -105,6 +143,13 @@ func ParseOperations(spec []byte) (Operations, error) {
 	}
 	if len(table.byID) == 0 {
 		return Operations{}, errs.New(errs.CodeInternal, "api: the OpenAPI document has no operations")
+	}
+	for _, info := range table.All() {
+		m, err := newMatcher(info)
+		if err != nil {
+			return Operations{}, err
+		}
+		table.matchers = append(table.matchers, m)
 	}
 	return table, nil
 }

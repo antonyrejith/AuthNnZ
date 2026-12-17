@@ -6,7 +6,8 @@
 // # Behavior
 //
 //   - The key is 1 to 255 printable ASCII characters, else 422.
-//   - The request hash is the SHA-256 of the method, path, query and body.
+//   - The request hash is the SHA-256 of the method, path, query, body and
+//     authenticated actor, so one actor's key never replays to another.
 //     The same key with another hash is rejected with 422 (validation_failed).
 //   - The first request stores the key as in_progress with a short lease
 //     (Config.InProgressTTL); a repeat while it runs gets 409 (conflict). A
@@ -40,6 +41,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/antonyrejith/portun/internal/platform/scope"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -292,7 +294,13 @@ func (s *Store) Purge(ctx context.Context) (int64, error) {
 // method, path, query and body, separated so that they cannot run together.
 func requestHash(r *http.Request, body []byte) string {
 	h := sha256.New()
-	for _, part := range [][]byte{[]byte(r.Method), []byte(r.URL.EscapedPath()), []byte(r.URL.RawQuery), body} {
+	// The actor is part of the request: a key never replays one actor's
+	// response to another.
+	actor := ""
+	if a, ok := scope.ActorFrom(r.Context()); ok {
+		actor = string(a.Type) + ":" + a.ID
+	}
+	for _, part := range [][]byte{[]byte(r.Method), []byte(r.URL.EscapedPath()), []byte(r.URL.RawQuery), body, []byte(actor)} {
 		h.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(part))))
 		h.Write(part)
 	}
