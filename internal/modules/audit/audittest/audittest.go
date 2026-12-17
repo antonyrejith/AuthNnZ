@@ -8,10 +8,12 @@ package audittest
 import (
 	"context"
 	"encoding/json"
+	"encoding/pem"
 	"sync"
 	"testing"
 
 	"github.com/antonyrejith/portun/internal/modules/audit"
+	"github.com/antonyrejith/portun/internal/modules/audit/internal/checkpoint/tsatest"
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/reconcile"
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/store"
 	"github.com/antonyrejith/portun/internal/modules/audit/internal/store/storetest"
@@ -33,6 +35,15 @@ import (
 func AssertAllAudited(tb testing.TB, env *dbtest.Env, exclude ...string) {
 	tb.Helper()
 	reconcile.AssertAllAudited(tb, env, exclude...)
+}
+
+// StartTSA starts a local RFC 3161 timestamp authority that is stopped when
+// the test ends. It returns the URL to configure and the PEM of its root
+// certificate, which verifies the tokens it issues.
+func StartTSA(tb testing.TB) (url string, rootPEM []byte) {
+	tb.Helper()
+	t := tsatest.Start(tb)
+	return t.URL, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: t.Root.Raw})
 }
 
 // capture is a spool publisher that keeps what it receives.

@@ -1,0 +1,12 @@
+# Keep the build context small and free of local state.
+.git
+.github
+.claude
+.env
+.env.*
+bin
+dist
+docs
+*.test
+*.out
+coverage.*

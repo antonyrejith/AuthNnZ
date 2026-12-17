@@ -1,5 +1,6 @@
 # Secret scanning (gitleaks, pinned in tools/gitleaks). The default rules
-# apply; only build output and local agent worktrees are skipped.
+# apply; only build output, local agent worktrees and the development-only
+# Compose environment template are skipped.
 title = "portun"
 
 [extend]
@@ -8,3 +9,7 @@ useDefault = true
 [[allowlists]]
 description = "build output, local tool binaries and agent worktrees"
 paths = ['''^bin/''', '''^dist/''', '''^\.claude/worktrees/''', '''(^|/)coverage\.out$''']
+
+[[allowlists]]
+description = "the development-only template of the local Compose stack (public throw-away values)"
+paths = ['''^deploy/compose/\.env\.example$''']
