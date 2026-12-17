@@ -3,7 +3,11 @@
 Live status of implementation tasks. Status values: Not started, In progress, In review, Done (with evidence), Blocked (with reason).
 Tasks for later increments are added at the start of each increment ([plan §4.3](00-implementation-plan.md#43-later-increments)).
 
-**Overall:** plan approved by the owner; increment B0 in progress.
+**Overall:** plan approved by the owner; increment B0 in progress. Detailed
+task briefs for B1 ([B1-tasks.md](B1-tasks.md), 37 tasks) and B2
+([B2-tasks.md](B2-tasks.md), 28 tasks) written on 17 December 2026; they
+replace the coarse B1 rows T1.1–T1.11. Feature coverage checked by script:
+B1 37/37 and B2 29/29 features each owned by exactly one task.
 
 | Increment | Task | Work | Owner role | Status | Evidence |
 |-----------|------|------|-----------|--------|----------|
@@ -21,14 +25,68 @@ Tasks for later increments are added at the start of each increment ([plan §4.3
 | B0 | T0.12 | `cmd/portun` all-in-one, graceful shutdown, Dockerfile, Compose stack | DevOps | In review | `cmd/portun` (wiring only) over `internal/app/portun`: `serve`, `migrate [--bootstrap-roles] [--reconciler-publication]`, `version`; every `PORTUN_*` variable documented in the package doc. Startup: telemetry, database, KMS, bus, audit (spool, Auditor), platform KEK and `audit-checkpoints` signing key bootstrap, modules, HTTP, workers (relay, spool shipper, audit writer, checkpointer, retention, idempotency purge, config module, reconciler when configured). Shutdown: HTTP drains, workers stop, then tenancy, spool, bus, database, telemetry close, within `PORTUN_SHUTDOWN_TIMEOUT`. Audit facade gained `NewHTTPStamper`, `EnsureReconcilerPublication`; `audittest.StartTSA`. `deploy/docker/Dockerfile` (image 82 MB, distroless non-root), `deploy/compose/compose.yaml`, `.env.example`, `make image compose-up compose-down`, [LOCAL-DEVELOPMENT.md](LOCAL-DEVELOPMENT.md). Verified: `docker build` ok; `docker compose config` ok; full stack (PostgreSQL, OpenBao, Mailpit, LGTM, migrate, portun) started, `/healthz/ready` 200, tenant created over HTTP, `portunctl audit verify` OK, `docker compose stop` exit 0 in 0.5 s, restart found the existing keys. `make pincheck lint build test test-integration tidy-check secrets cover-check generate-check`: pass (`internal/app/portun` 87.1 %); the in-process end-to-end test (`TestServeHelloTenant`) runs tenant creation, publication, audit writer, checkpoints with timestamps, platform and tenant chain verification, shutdown without leaked goroutines and a restart. Awaiting independent and security review |
 | B0 | T0.13 | Test harnesses: isolation and audit-coverage matrices generated from OpenAPI, reconciliation after integration suites, fuzz and benchmark harnesses | Test | Not started | — |
 | B0 | T0.14 | Integration: the "hello tenant" end-to-end scenario (create tenant → publish configuration → resolve by host → audit chain verified → zero … | QA + Reviewers | Not started | — |
-| B1 | T1.1 | Identity module: dynamic user schema, identifiers with verification, static and dynamic groups, lifecycle with hooks, search, device registry | Backend + Database | Not started | — |
-| B1 | T1.2 | Credentials: Argon2id passwords with policies and breached-password check (offline corpus; online range API class X), TOTP/HOTP (RFC test … | Security + Backend | Not started | — |
-| B1 | T1.3 | Signing keys per tenant, rotation, JWKS overlap | Security | Not started | — |
-| B1 | T1.4 | Sessions: SSO sessions (Valkey and PostgreSQL), timeouts, listing and revocation, sign-out everywhere, BFF token handler | Backend | Not started | — |
-| B1 | T1.5 | Flow engine: graph schema, node registry, transaction state, bundle pinning, server-driven UI, default login, sign-up, recovery and step-up flows, … | Backend + Architect | Not started | — |
-| B1 | T1.6 | OAuth 2.1 / OIDC provider: authorization code + PKCE, client credentials (secret, `private_key_jwt`), refresh rotation with reuse detection, … | Backend + Security | Not started | — |
-| B1 | T1.7 | Hosted login renderer (Lit web components) and the headless authentication API | Frontend | Not started | — |
-| B1 | T1.8 | Management API for B1 resources; admin sign-in through the platform's own OIDC; machine clients with scopes. Admin authorization is scope-based … | Backend | Not started | — |
-| B1 | T1.9 | Brute-force and credential-stuffing protection, rate limiting, new-device notifications | Security | Not started | — |
-| B1 | T1.10 | Tests: unit and integration per module, OpenID conformance suite (or our own conformance tests if the suite image is unreachable), Playwright … | Test + QA | Not started | — |
-| B1 | T1.11 | Integration, reviews and corrections | All | Not started | — |
+| B1 | Task | Title (Features) — [brief](B1-tasks.md) | Owner role | Not started | — |
+| B1 | T1.0a | Shared contracts: identifier kinds, audit event types, config and envelope extensions, fixture files, Makefile — [brief](B1-tasks.md) | Principal Architect + Backend | Not started | — |
+| B1 | T1.0b | Database schemas and migrations of every B1 module — [brief](B1-tasks.md) | Database | Not started | — |
+| B1 | T1.0c | API contracts: Management, Authentication and Account OpenAPI documents, generated servers, handler ports, JSON Schemas — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.0d | `platform/valkey` client, key builders, sealing, `valkeytest`, Compose service — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.0e | `platform/egress` SSRF-safe outbound HTTP client — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.0f | Audit spool group commit for high-rate authentication events — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.1a | Identity: users, dynamic schema, identifiers, lifecycle, search (IDM-01, IDM-02, IDM-05, IDM-12) — [brief](B1-tasks.md) | Backend + Database | Not started | — |
+| B1 | T1.1b | Identity: groups (static and dynamic) and device registry (IDM-03, IDM-14) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.2a | Passwords and breached-password detection (AUTH-01, AUTH-02) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.2b | TOTP, HOTP, recovery codes, credential listing (AUTH-06) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.2c | Email OTP and magic links (AUTH-03) — [brief](B1-tasks.md) | Security + Backend | Not started | — |
+| B1 | T1.2d | Passkeys / WebAuthn (AUTH-05) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.2e | Messaging: template engine, localization, email dispatch (DYN-10) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.3 | Signing keys, rotation, JWKS (SESS-04) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.4a | SSO sessions, timeouts, listing, revocation, sign-out everywhere (SESS-01, SESS-02) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.4b | BFF token handler (SESS-10) — [brief](B1-tasks.md) | Backend + Security | Not started | — |
+| B1 | T1.5a | Flow engine core (DYN-02) — [brief](B1-tasks.md) | Backend + Architect | Not started | — |
+| B1 | T1.5b | Built-in nodes and default login and sign-up flows — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.5c | MFA policies, step-up, remember device (AUTH-17, AUTH-19, AUTH-20) — [brief](B1-tasks.md) | Backend + Security | Not started | — |
+| B1 | T1.5d | Recovery journeys and guest sessions (AUTH-08, AUTH-23) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.6a | OAuth/OIDC core: clients, authorize, code exchange, ID token, discovery (FED-01, OAUTH-01, OAUTH-05) — [brief](B1-tasks.md) | Backend + Security | Not started | — |
+| B1 | T1.6b | Client authentication, client credentials, service accounts (OAUTH-02, M2M-01) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.6c | Refresh tokens: rotation, reuse detection, lifetimes (OAUTH-03) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.6d | Token formats, userinfo, introspection, revocation (OAUTH-06) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.6e | Consent and RP-initiated logout (OAUTH-07) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.6f | API registry and resource indicators (OAUTH-04) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.6g | Native apps and app attestation (OAUTH-18) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.7a | Headless Authentication API (UX-03) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.7b | Hosted-login renderer (Lit) (DYN-04) — [brief](B1-tasks.md) | Frontend | Not started | — |
+| B1 | T1.8a | Administrator sign-in and token authentication of the APIs — [brief](B1-tasks.md) | Backend + Security | Not started | — |
+| B1 | T1.9a | Brute-force and stuffing protection, security notifications (SEC-01, SEC-06) — [brief](B1-tasks.md) | Security | Not started | — |
+| B1 | T1.9b | Rate limiting (SEC-02) — [brief](B1-tasks.md) | Backend | Not started | — |
+| B1 | T1.10a | Wiring, composition and the login scenario — [brief](B1-tasks.md) | Backend + DevOps | Not started | — |
+| B1 | T1.10b | End-to-end journeys, OpenID conformance, benchmarks — [brief](B1-tasks.md) | QA + Test | Not started | — |
+| B1 | T1.10c | Matrices for the Authentication and Account APIs, protocol isolation tests, fuzz campaign — [brief](B1-tasks.md) | Test | Not started | — |
+| B1 | T1.11 | Reviews, security reviews and corrections — [brief](B1-tasks.md) | Reviewers + all | Not started | — |
+| B2 | Task | Title (Features) — [brief](B2-tasks.md) | Owner role | Not started | — |
+| B2 | T2.0a | Contracts: `authz` facade skeleton, events, shared internal types, config kinds, depguard — [brief](B2-tasks.md) | Principal Architect + Backend | Not started | — |
+| B2 | T2.0b | Schema `authz` and migrations — [brief](B2-tasks.md) | Database | Not started | — |
+| B2 | T2.0c | API contracts: Authorization API document, Management additions, generated servers — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.1 | Model language: parser, compiler, type checker (AUTHZ-01) — [brief](B2-tasks.md) | Backend + Architect | Not started | — |
+| B2 | T2.2 | Relationship store, consistency tokens, watch (AUTHZ-10) — [brief](B2-tasks.md) | Database + Backend | Not started | — |
+| B2 | T2.3 | Check engine: ReBAC evaluation, CEL conditions, cache (AUTHZ-03, AUTHZ-04) — [brief](B2-tasks.md) | Backend + Security | Not started | — |
+| B2 | T2.4 | Cedar guardrails (AUTHZ-05) — [brief](B2-tasks.md) | Security | Not started | — |
+| B2 | T2.7 | RBAC and permission catalog (AUTHZ-02, AUTHZ-29) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.16 | Model templates (AUTHZ-18) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.17 | Attribute sources (PIP) (AUTHZ-19) — [brief](B2-tasks.md) | Backend + Security | Not started | — |
+| B2 | T2.18 | Policy import (XACML, Rego) (AUTHZ-20) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.22 | Component import and drift detection (AUTHZ-30) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.5 | Decision service, AuthZEN evaluation API, explain (AUTHZ-06, AUTHZ-08) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.6 | Search APIs (AUTHZ-07) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.8 | Direct user permissions and user-to-user delegation (AUTHZ-21, AUTHZ-28) — [brief](B2-tasks.md) | Backend + Security | Not started | — |
+| B2 | T2.12 | Data filtering and field/row helpers (AUTHZ-11, AUTHZ-16) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.9 | Group-based roles (AUTHZ-22) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.14 | Decision logs and decision reporting from enforcement points (AUTHZ-14, AUTHZ-32) — [brief](B2-tasks.md) | Backend + Security | Not started | — |
+| B2 | T2.10 | Effective permissions (AUTHZ-26) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.13 | Edge/local PDP and change propagation (AUTHZ-12, AUTHZ-33) — [brief](B2-tasks.md) | Backend + DevOps | Not started | — |
+| B2 | T2.15 | Permissions in tokens (AUTHZ-17) — [brief](B2-tasks.md) | Backend + Security | Not started | — |
+| B2 | T2.21 | Admin roles (AUTHZ-27) — [brief](B2-tasks.md) | Security | Not started | — |
+| B2 | T2.11 | Policy lifecycle: tests, simulation, shadow, staged rollout, rollback (AUTHZ-09) — [brief](B2-tasks.md) | Backend | Not started | — |
+| B2 | T2.19 | UI and feature authorization (AUTHZ-23) — [brief](B2-tasks.md) | Frontend + Backend | Not started | — |
+| B2 | T2.20 | API endpoint authorization middleware (AUTHZ-25) — [brief](B2-tasks.md) | SDK | Not started | — |
+| B2 | T2.23 | Wiring, AuthZEN interoperability, benchmarks, matrices — [brief](B2-tasks.md) | Backend + Test | Not started | — |
+| B2 | T2.24 | Reviews, security reviews and corrections — [brief](B2-tasks.md) | Reviewers + all | Not started | — |

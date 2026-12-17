@@ -212,6 +212,10 @@ T0.13 harness parts} → {T0.11} → {T0.12} → {T0.14}.
 | T1.10 | Tests: unit and integration per module, OpenID conformance suite (or our own conformance tests if the suite image is unreachable), Playwright journeys with virtual authenticators and Mailpit, fuzzing of JOSE, WebAuthn and OAuth inputs, matrices for new endpoints, token-endpoint benchmarks | Test + QA |
 | T1.11 | Integration, reviews and corrections | All |
 
+These tasks are refined into implementable briefs, parallel groups and a
+critical path in [B1-tasks.md](B1-tasks.md); B2's list is in
+[B2-tasks.md](B2-tasks.md).
+
 ### 4.3 Later increments
 
 At the start of each increment from B2 on, the Principal Architect writes its
