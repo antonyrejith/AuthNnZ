@@ -2,8 +2,8 @@
 .git
 .github
 .claude
-.env
-.env.*
+**/.env
+**/.env.*
 bin
 dist
 docs
