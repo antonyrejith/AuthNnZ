@@ -41,6 +41,13 @@ type Option func(*options)
 
 type options struct{ gate Gate }
 
+func (o options) passGate(r *http.Request) (bool, error) {
+	if o.gate == nil {
+		return false, nil
+	}
+	return o.gate(r)
+}
+
 // WithGate sets the Gate consulted for every keyed POST request.
 func WithGate(g Gate) Option { return func(o *options) { o.gate = g } }
 
@@ -69,16 +76,14 @@ func (s *Store) Middleware(scopeOf func(*http.Request) uuid.UUID, opts ...Option
 				next.ServeHTTP(w, r)
 				return
 			}
-			if o.gate != nil {
-				bypass, err := o.gate(r)
-				if err != nil {
-					httpx.WriteProblem(w, r, err)
-					return
-				}
-				if bypass {
-					next.ServeHTTP(w, r)
-					return
-				}
+			bypass, err := o.passGate(r)
+			if err != nil {
+				httpx.WriteProblem(w, r, err)
+				return
+			}
+			if bypass {
+				next.ServeHTTP(w, r)
+				return
 			}
 			key, err := validKey(values)
 			if err != nil {

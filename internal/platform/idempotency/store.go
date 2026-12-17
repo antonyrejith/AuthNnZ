@@ -41,11 +41,12 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"github.com/antonyrejith/portun/internal/platform/scope"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/antonyrejith/portun/internal/platform/scope"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"

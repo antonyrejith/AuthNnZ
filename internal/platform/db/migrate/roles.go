@@ -118,7 +118,7 @@ func isConcurrentRoleUpdate(err error) bool {
 }
 
 func ensureRolesTx(ctx context.Context, conn *pgx.Conn, specs []roleSpec, statements []func(exists bool) string) error {
-	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error { //nolint:wrapcheck // the caller wraps the error and inspects its cause
 		if _, err := tx.Exec(ctx, rolesLockSQL); err != nil {
 			return wrap(err, "migrate: take the role lock")
 		}

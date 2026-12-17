@@ -2,11 +2,12 @@ package idempotency
 
 import (
 	"context"
-	"github.com/antonyrejith/portun/internal/platform/scope"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/antonyrejith/portun/internal/platform/scope"
 
 	"github.com/antonyrejith/portun/internal/platform/errs"
 )
@@ -83,7 +84,8 @@ func TestRequestHashActor(t *testing.T) {
 		return requestHash(r, []byte("b"))
 	}
 	a := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-1"}
-	if hash(a) != hash(a) {
+	same := scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-1"}
+	if hash(a) != hash(same) {
 		t.Fatal("the hash is not deterministic")
 	}
 	if hash(a) == hash(scope.Actor{Type: scope.ActorPlatformOperator, ID: "op-2"}) {

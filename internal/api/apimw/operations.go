@@ -97,6 +97,17 @@ func newMatcher(info OperationInfo) (matcher, error) {
 	return matcher{info: info, re: re, literal: literal}, nil
 }
 
+func (o *Operations) buildMatchers() error {
+	for _, info := range o.All() {
+		m, err := newMatcher(info)
+		if err != nil {
+			return err
+		}
+		o.matchers = append(o.matchers, m)
+	}
+	return nil
+}
+
 // All returns every operation, ordered by operationId.
 func (o Operations) All() []OperationInfo {
 	out := make([]OperationInfo, 0, len(o.byID))
@@ -144,12 +155,8 @@ func ParseOperations(spec []byte) (Operations, error) {
 	if len(table.byID) == 0 {
 		return Operations{}, errs.New(errs.CodeInternal, "api: the OpenAPI document has no operations")
 	}
-	for _, info := range table.All() {
-		m, err := newMatcher(info)
-		if err != nil {
-			return Operations{}, err
-		}
-		table.matchers = append(table.matchers, m)
+	if err := table.buildMatchers(); err != nil {
+		return Operations{}, err
 	}
 	return table, nil
 }

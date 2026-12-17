@@ -190,7 +190,7 @@ func TestIdempotencyGate(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			bypass, err := apimw.IdempotencyGate(mgmt, tc.authz)(tc.r)
-			if bypass != tc.wantBypass || (errs.CodeOf(err) != tc.wantCode && !(err == nil && tc.wantCode == "")) {
+			if bypass != tc.wantBypass || (err != nil || tc.wantCode != "") && errs.CodeOf(err) != tc.wantCode {
 				t.Fatalf("bypass=%v err=%v, want bypass=%v code=%q", bypass, err, tc.wantBypass, tc.wantCode)
 			}
 		})

@@ -242,7 +242,7 @@ func (s *Store) RetryPendingDestroys(ctx context.Context, d *db.DB) error {
 			}
 			refs = append(refs, ref)
 		}
-		return rows.Err() //nolint:wrapcheck // wrapped by the caller below
+		return rows.Err()
 	})
 	if err != nil {
 		return fmt.Errorf("keystore: list pending destroys: %w", err)
