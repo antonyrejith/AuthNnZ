@@ -140,7 +140,7 @@ func TestDatabaseErrorsMapped(t *testing.T) {
 			return err
 		}},
 		{"DestroyTenantKEK", func(s *keystore.Store, tx keystore.DBTX, tn ids.TenantID) error {
-			_, err := s.DestroyTenantKEK(context.Background(), tx, tn)
+			_, _, err := s.DestroyTenantKEK(context.Background(), tx, tn)
 			return err
 		}},
 		{"LookupSubjectKey", func(s *keystore.Store, tx keystore.DBTX, tn ids.TenantID) error {
@@ -208,7 +208,7 @@ func TestNoRowsResults(t *testing.T) {
 	if !errs.Is(err, errs.CodeNotFound) || errors.Is(err, keystore.ErrShredded) {
 		t.Errorf("DataKey of an unknown ID = %v, want plain not found", err)
 	}
-	if _, err := s.DestroyTenantKEK(t.Context(), tx(), tn); !errs.Is(err, errs.CodeNotFound) {
+	if _, _, err := s.DestroyTenantKEK(t.Context(), tx(), tn); !errs.Is(err, errs.CodeNotFound) {
 		t.Errorf("DestroyTenantKEK without KEK = %v, want not found", err)
 	}
 }
@@ -231,14 +231,6 @@ func TestKMSFailures(t *testing.T) {
 		}
 		if tx.execs != 0 {
 			t.Errorf("%d inserts after a failed KMS call", tx.execs)
-		}
-	})
-	t.Run("destroy KEK", func(t *testing.T) {
-		t.Parallel()
-		s := keystore.New(failKMS{KMS: memKMS(t), destroyErr: boom}, keystore.Config{})
-		tx := &stubTx{queryRow: func(string) pgx.Row { return stubRow{val: "kek-ref"} }}
-		if rows, err := s.DestroyTenantKEK(t.Context(), tx, tn); !errors.Is(err, boom) || rows != nil {
-			t.Errorf("DestroyTenantKEK = %v, %v", rows, err)
 		}
 	})
 	t.Run("new data key", func(t *testing.T) {

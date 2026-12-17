@@ -285,14 +285,22 @@ func TestTenantKEK(t *testing.T) {
 	}
 	k := subjectKey(t, f, tn, "usr_a")
 	_ = subjectKey(t, f, tn, "usr_b") // evicts usr_a from the one-entry cache
+	var (
+		kekRef kms.KeyRef
+		rows   []keystore.RowRef
+	)
 	err = f.db.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		rows, err := f.store.DestroyTenantKEK(ctx, tx, tn)
+		var err error
+		kekRef, rows, err = f.store.DestroyTenantKEK(ctx, tx, tn)
 		if err == nil && len(rows) != 1 {
 			t.Errorf("destroy rows = %+v", rows)
 		}
 		return err
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.store.DestroyKMSKey(t.Context(), f.db, kekRef); err != nil {
 		t.Fatal(err)
 	}
 	err = inTenant(t, f, tn, func(ctx context.Context, tx pgx.Tx) error {
@@ -303,7 +311,7 @@ func TestTenantKEK(t *testing.T) {
 		t.Errorf("DataKey after KEK destruction = %v, want ErrKeyDestroyed", err)
 	}
 	err = f.db.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		_, err := f.store.DestroyTenantKEK(ctx, tx, tn)
+		_, _, err := f.store.DestroyTenantKEK(ctx, tx, tn)
 		return err
 	})
 	if !errs.Is(err, errs.CodeNotFound) {

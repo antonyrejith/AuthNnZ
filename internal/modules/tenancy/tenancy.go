@@ -113,7 +113,7 @@ func New(d Deps) (*Module, error) {
 		return nil, errs.New(errs.CodeInternal, "tenancy: DB is required")
 	}
 	svc, err := app.New(app.Deps{
-		Repo: postgres.New(d.DB), Auditor: d.Auditor, Keys: d.Keys, BaseDomain: d.BaseDomain,
+		Repo: postgres.New(d.DB), DB: d.DB, Auditor: d.Auditor, Keys: d.Keys, BaseDomain: d.BaseDomain,
 		ExportDir: d.ExportDir, Clock: d.Clock, Logger: d.Logger,
 	})
 	if err != nil {
@@ -299,6 +299,13 @@ func (m *Module) SuspendTenant(ctx context.Context, id ids.TenantID, expectedVer
 func (m *Module) ResumeTenant(ctx context.Context, id ids.TenantID, expectedVersion int64, reason string) (Tenant, error) {
 	t, err := m.svc.ResumeTenant(ctx, id, expectedVersion, reason)
 	return tenantOf(t), err
+}
+
+// RetryPendingDestroys destroys, in the KMS, the key-encryption keys of
+// deleted tenants whose destruction did not complete after the deletion
+// committed. The binary calls it from a worker every minute.
+func (m *Module) RetryPendingDestroys(ctx context.Context) error {
+	return m.svc.RetryPendingDestroys(ctx) //nolint:wrapcheck // *errs.Error or joined KMS errors
 }
 
 // DeleteTenant deletes a tenant and destroys its key-encryption key

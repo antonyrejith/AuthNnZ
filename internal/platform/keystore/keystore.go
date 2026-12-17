@@ -5,7 +5,7 @@
 // keys.data_keys. Personal data is encrypted under the subject's DEK;
 // destroying the DEK (ShredSubject) makes that data unreadable everywhere,
 // including in immutable audit records, and destroying the KEK
-// (DestroyTenantKEK) does so for the whole tenant.
+// (DestroyTenantKEK, then DestroyKMSKey after commit) does so for the whole tenant.
 //
 // # Transactions and audit
 //
@@ -183,24 +183,77 @@ func (s *Store) CreateTenantKEK(ctx context.Context, tx DBTX, tenantID ids.Tenan
 	return ref, []RowRef{{Table: TableTenantKEKs, Key: []string{tenantID.UUID().String()}}}, nil
 }
 
-// DestroyTenantKEK marks the tenant's KEK destroyed and destroys it in the
-// KMS (kms.DestroyKey), which makes every data key of the tenant, and so all
-// its encrypted personal data, unrecoverable. Call it as the last step of
-// the transaction: the KMS destruction cannot be rolled back. A tenant
-// without an active KEK fails with errs.CodeNotFound.
-func (s *Store) DestroyTenantKEK(ctx context.Context, tx DBTX, tenantID ids.TenantID) ([]RowRef, error) {
+// DestroyTenantKEK marks the tenant's KEK destroyed and records its KMS
+// reference in keys.pending_destroys, inside the caller's transaction, and
+// returns the reference. It does not call the KMS: destruction cannot be
+// rolled back, so the caller must call DestroyKMSKey with the reference only
+// after the transaction committed (a rolled-back deletion leaves the KMS key
+// usable). A crash or KMS failure in between leaves the pending row, which
+// RetryPendingDestroys carries out. Destroying the KMS key makes every data
+// key of the tenant, and so all its encrypted personal data, unrecoverable.
+// A tenant without an active KEK fails with errs.CodeNotFound.
+func (s *Store) DestroyTenantKEK(ctx context.Context, tx DBTX, tenantID ids.TenantID) (kms.KeyRef, []RowRef, error) {
 	var ref string
 	err := tx.QueryRow(ctx, `UPDATE keys.tenant_keks SET destroyed_at = clock_timestamp()
 		WHERE tenant_id = $1 AND destroyed_at IS NULL RETURNING kek_ref`, tenantID.UUID()).Scan(&ref)
 	if err != nil {
-		return nil, mapErr(err)
+		return "", nil, mapErr(err)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO keys.pending_destroys (ref) VALUES ($1) ON CONFLICT DO NOTHING`, ref); err != nil {
+		return "", nil, mapErr(err)
 	}
 	label := tenantLabel(tenantID)
 	s.cache.removeIf(func(e cacheEntry) bool { return tenantOfCacheKey(e.key) == label })
-	if err := s.kms.DestroyKey(ctx, kms.KeyRef(ref)); err != nil {
-		return nil, fmt.Errorf("keystore: destroy tenant KEK: %w", err)
+	return kms.KeyRef(ref), []RowRef{{Table: TableTenantKEKs, Key: []string{tenantID.UUID().String()}}}, nil
+}
+
+// DestroyKMSKey destroys ref in the KMS and then removes its pending row.
+// Call it after the transaction that called DestroyTenantKEK committed. On a
+// KMS failure the pending row stays for RetryPendingDestroys. It is
+// idempotent.
+func (s *Store) DestroyKMSKey(ctx context.Context, d *db.DB, ref kms.KeyRef) error {
+	if err := s.kms.DestroyKey(ctx, ref); err != nil {
+		return fmt.Errorf("keystore: destroy tenant KEK: %w", err)
 	}
-	return []RowRef{{Table: TableTenantKEKs, Key: []string{tenantID.UUID().String()}}}, nil
+	err := d.InPlatformTx(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `DELETE FROM keys.pending_destroys WHERE ref = $1`, string(ref))
+		return err //nolint:wrapcheck // wrapped by the caller below
+	})
+	if err != nil {
+		return fmt.Errorf("keystore: clear pending destroy: %w", err)
+	}
+	return nil
+}
+
+// RetryPendingDestroys carries out every pending KMS key destruction. It
+// continues past failures and returns them joined.
+func (s *Store) RetryPendingDestroys(ctx context.Context, d *db.DB) error {
+	var refs []string
+	err := d.ReadPlatform(ctx, func(ctx context.Context, q db.Querier) error {
+		rows, err := q.Query(ctx, `SELECT ref FROM keys.pending_destroys ORDER BY created_at, ref`)
+		if err != nil {
+			return err //nolint:wrapcheck // wrapped by the caller below
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var ref string
+			if err := rows.Scan(&ref); err != nil {
+				return err //nolint:wrapcheck // wrapped by the caller below
+			}
+			refs = append(refs, ref)
+		}
+		return rows.Err() //nolint:wrapcheck // wrapped by the caller below
+	})
+	if err != nil {
+		return fmt.Errorf("keystore: list pending destroys: %w", err)
+	}
+	var errList []error
+	for _, ref := range refs {
+		if err := s.DestroyKMSKey(ctx, d, kms.KeyRef(ref)); err != nil {
+			errList = append(errList, err)
+		}
+	}
+	return errors.Join(errList...)
 }
 
 // CachedSubjectKey returns the subject's key from the cache when a fresh

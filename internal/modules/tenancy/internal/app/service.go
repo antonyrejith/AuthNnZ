@@ -13,16 +13,19 @@ import (
 
 	"github.com/antonyrejith/portun/internal/modules/audit"
 	"github.com/antonyrejith/portun/internal/modules/tenancy/internal/domain"
+	"github.com/antonyrejith/portun/internal/platform/db"
 	"github.com/antonyrejith/portun/internal/platform/db/page"
 	"github.com/antonyrejith/portun/internal/platform/errs"
 	"github.com/antonyrejith/portun/internal/platform/ids"
 	"github.com/antonyrejith/portun/internal/platform/keystore"
+	"github.com/antonyrejith/portun/internal/platform/kms"
 )
 
 // Deps are the Service's dependencies. All are required except Clock and
 // Logger.
 type Deps struct {
 	Repo       Repository
+	DB         *db.DB
 	Auditor    *audit.Auditor
 	Keys       *keystore.Store
 	BaseDomain string
@@ -34,6 +37,7 @@ type Deps struct {
 // Service implements the tenancy use cases.
 type Service struct {
 	repo       Repository
+	db         *db.DB
 	aud        *audit.Auditor
 	keys       *keystore.Store
 	baseDomain string
@@ -53,8 +57,8 @@ type Service struct {
 // New returns a Service. It fails with errs.CodeInternal when a dependency
 // is missing or the base domain is not a DNS name.
 func New(d Deps) (*Service, error) {
-	if d.Repo == nil || d.Auditor == nil || d.Keys == nil || d.ExportDir == "" {
-		return nil, errs.New(errs.CodeInternal, "tenancy: Repo, Auditor, Keys and ExportDir are required")
+	if d.Repo == nil || d.DB == nil || d.Auditor == nil || d.Keys == nil || d.ExportDir == "" {
+		return nil, errs.New(errs.CodeInternal, "tenancy: Repo, DB, Auditor, Keys and ExportDir are required")
 	}
 	if err := domain.ValidateBaseDomain(d.BaseDomain); err != nil {
 		return nil, err //nolint:wrapcheck // already an *errs.Error
@@ -66,7 +70,7 @@ func New(d Deps) (*Service, error) {
 		d.Logger = slog.New(slog.DiscardHandler)
 	}
 	return &Service{
-		repo: d.Repo, aud: d.Auditor, keys: d.Keys, baseDomain: d.BaseDomain, exportDir: d.ExportDir,
+		repo: d.Repo, db: d.DB, aud: d.Auditor, keys: d.Keys, baseDomain: d.BaseDomain, exportDir: d.ExportDir,
 		clock: d.Clock, log: d.Logger.With(slog.String("component", "tenancy")),
 		cache: newHostCache(hostCacheSize, hostCacheTTL), exporters: map[string]Exporter{},
 		halt: make(chan struct{}),
@@ -387,13 +391,17 @@ func (s *Service) change(ctx context.Context, id ids.TenantID, expectedVersion i
 // DeleteTenant deletes a tenant (crypto-shredding): its hosts are removed
 // and its key-encryption key is destroyed, so every data key of the tenant,
 // and with it all personal data encrypted under them, becomes unreadable.
-// The KMS destruction is the last step of the transaction and cannot be
-// rolled back.
+// The KEK row is marked destroyed (and a pending destroy recorded) inside the
+// audited transaction; the KMS key is destroyed after the commit, because
+// the destruction cannot be rolled back.
 func (s *Service) DeleteTenant(ctx context.Context, id ids.TenantID, expectedVersion int64, reason string) (domain.Tenant, error) {
 	if err := domain.ValidateReason(reason); err != nil {
 		return domain.Tenant{}, err //nolint:wrapcheck // already an *errs.Error
 	}
-	var after domain.Tenant
+	var (
+		after  domain.Tenant
+		kekRef kms.KeyRef
+	)
 	err := s.aud.PlatformChange(ctx, func(ctx context.Context, tx *audit.Tx) error {
 		before, err := s.lockTenant(ctx, tx, id, expectedVersion, domain.ActionDelete)
 		if err != nil {
@@ -418,7 +426,8 @@ func (s *Service) DeleteTenant(ctx context.Context, id ids.TenantID, expectedVer
 		if err := s.repo.UpdateTenant(ctx, tx, after); err != nil {
 			return err //nolint:wrapcheck // repository errors are *errs.Error
 		}
-		keyRows, err := s.keys.DestroyTenantKEK(ctx, tx, id)
+		var keyRows []keystore.RowRef
+		kekRef, keyRows, err = s.keys.DestroyTenantKEK(ctx, tx, id)
 		if err != nil {
 			return err //nolint:wrapcheck // already an *errs.Error or a KMS error
 		}
@@ -433,7 +442,19 @@ func (s *Service) DeleteTenant(ctx context.Context, id ids.TenantID, expectedVer
 		return domain.Tenant{}, err //nolint:wrapcheck // *errs.Error from the audited change
 	}
 	s.cache.clear()
+	// The KMS key is destroyed only now that the deletion committed. A
+	// failure leaves the pending row for RetryPendingDestroys; the deletion
+	// itself succeeded, so it is logged, not returned.
+	if err := s.keys.DestroyKMSKey(ctx, s.db, kekRef); err != nil {
+		s.log.ErrorContext(ctx, "tenant KEK destruction pending", slog.String("tenant_id", id.String()), slog.Any("error", err))
+	}
 	return after, nil
+}
+
+// RetryPendingDestroys carries out KMS key destructions that failed or were
+// interrupted after a tenant deletion committed.
+func (s *Service) RetryPendingDestroys(ctx context.Context) error {
+	return s.keys.RetryPendingDestroys(ctx, s.db) //nolint:wrapcheck // *errs.Error or joined KMS errors
 }
 
 // AddHost registers host for a tenant environment.

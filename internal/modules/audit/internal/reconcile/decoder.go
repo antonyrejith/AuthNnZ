@@ -29,6 +29,10 @@ const OutboxTable = "outbox.messages"
 // table of stored HTTP responses, never tenant business data (ADR-0008).
 const IdempotencyTable = "api.idempotency_keys"
 
+// PendingDestroysTable holds KMS key destructions awaiting their post-commit
+// execution: ephemeral, platform-level, no business data (ADR-0008).
+const PendingDestroysTable = "keys.pending_destroys"
+
 // AuditStream is the outbox stream of audit records.
 const AuditStream = "AUDIT"
 
@@ -46,7 +50,7 @@ type Unaudited struct {
 type Exclusions []string
 
 func (x Exclusions) excluded(schema, table string) bool {
-	if schema == "audit" || table == "goose_db_version" || schema+"."+table == IdempotencyTable {
+	if schema == "audit" || table == "goose_db_version" || schema+"."+table == IdempotencyTable || schema+"."+table == PendingDestroysTable {
 		return true
 	}
 	for _, e := range x {

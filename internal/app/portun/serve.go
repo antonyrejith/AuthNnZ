@@ -38,6 +38,10 @@ const (
 	// idempotencyPurgeInterval is how often expired idempotency records are
 	// removed.
 	idempotencyPurgeInterval = 10 * time.Minute
+
+	// pendingDestroyInterval is how often KMS key destructions left pending
+	// by a tenant deletion are retried.
+	pendingDestroyInterval = time.Minute
 	// closeGrace is the least time the resources get to close, even when the
 	// graceful shutdown used up its budget.
 	closeGrace = 2 * time.Second
@@ -399,6 +403,11 @@ func (a *App) buildWorkers(w *parts) error {
 	a.addWorker("idempotency purge", every(idempotencyPurgeInterval, func(ctx context.Context) {
 		if _, err := w.idem.Purge(ctx); err != nil {
 			logger.ErrorContext(ctx, "idempotency purge failed", slog.String("error", err.Error()))
+		}
+	}))
+	a.addWorker("tenant key destroy retry", every(pendingDestroyInterval, func(ctx context.Context) {
+		if err := w.tn.RetryPendingDestroys(ctx); err != nil {
+			logger.ErrorContext(ctx, "pending tenant key destruction failed", slog.String("error", err.Error()))
 		}
 	}))
 	a.addWorker("configuration module", w.cfgMod.Run)

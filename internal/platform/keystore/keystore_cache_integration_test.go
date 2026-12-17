@@ -48,7 +48,7 @@ func TestDestroyKEKDropsOnlyThatTenantsCache(t *testing.T) {
 		t.Fatalf("tenant A key not cached: %v, %v", c.ID, ok)
 	}
 	err := f.db.InPlatformTx(t.Context(), func(ctx context.Context, tx pgx.Tx) error {
-		_, err := f.store.DestroyTenantKEK(ctx, tx, a)
+		_, _, err := f.store.DestroyTenantKEK(ctx, tx, a)
 		return err
 	})
 	if err != nil {
